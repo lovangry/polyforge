@@ -10,11 +10,12 @@ import os
 import subprocess
 import sys
 import unittest
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, cast
 
 from .gitworld import GitCase, Repo, git, write
 from .test_merge import merge
 from pfstep import postmerge
+from pfstep.gitmerge.ctx import Ctx
 
 # The stub scope engine: it answers the light report the post-merge
 # verification plans with, and records the arguments it was invoked with
@@ -49,7 +50,7 @@ class _Inv:
     def __init__(self, env: Optional[Dict[str, str]] = None) -> None:
         self.env = dict(os.environ if env is None else env)
         self.summary = ""
-        self.said = []
+        self.said: List[str] = []
 
     def say(self, text: str) -> None:
         self.said.append(text)
@@ -106,7 +107,7 @@ class _Fixture(GitCase):
         if expected == 0:
             self.assertEqual(r.how, "squash")
             self.assertEqual(git(self.source, "rev-parse", "refs/heads/main"), r.merge_commit)
-        return details
+        return cast(Dict[str, Any], details)
 
     def landed(self, files: Dict[str, str], **stub: str) -> Any:
         """The full optimistic landing: publish, drift, land, and the
@@ -116,21 +117,21 @@ class _Fixture(GitCase):
         self.moved = owner.commit("drift on the baseline", {"drift.txt": "drift\n"})
         return self.land(r)
 
-    def post(self, details: Any, ctx: Optional[merge.Ctx] = None,
+    def post(self, details: Any, ctx: Optional[Ctx] = None,
              stub: Optional[Dict[str, str]] = None) -> str:
         env = dict(os.environ)
         env.setdefault("STUB_ARGV_OUT", self.argv_out)
         if stub:
             env.update(stub)
         inv = _Inv(env=env)
-        return postmerge.run(self.tmp, details, inv, ctx or merge.Ctx(), self.engine)
+        return postmerge.run(self.tmp, details, inv, ctx or Ctx(), self.engine)
 
     def record(self) -> Dict[str, Any]:
         with open(os.path.join(self.tmp, "artifacts", "merge", "post-merge.json")) as f:
-            return json.load(f)
+            return cast(Dict[str, Any], json.load(f))
 
     def entry(self) -> Dict[str, Any]:
-        return self.record()["repos"][0]
+        return cast(Dict[str, Any], self.record()["repos"][0])
 
     def fix_ticket(self) -> str:
         with open(os.path.join(self.tmp, "artifacts", "merge", "fix-ticket.md")) as f:
@@ -348,7 +349,7 @@ class WiringTest(_Fixture):
         e["PF_SHARED_DIR"] = os.path.join(self.tmp, "shared")
         e["STUB_ARGV_OUT"] = self.argv_out
         e.update(extra)
-        proc = subprocess.run([sys.executable, merge.__file__, "--capsule", self.tmp,
+        proc = subprocess.run([sys.executable, cast(str, merge.__file__), "--capsule", self.tmp,
                                "--publish", os.path.join(self.tmp, "publish.json"),
                                "--verified", os.path.join(self.tmp, "verified.json"),
                                "--landing-out", landing, "--json", "--out", out],

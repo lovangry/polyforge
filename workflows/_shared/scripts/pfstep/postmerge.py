@@ -40,7 +40,8 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import atomic, duration, jsonout, runner
-from .engine import (TIER_LIGHT, EngineCommand, ReportError, argv_of as engine_argv_of,
+from .gostr import trim_space
+from .engine import (TIER_LIGHT, EngineCommand, EngineReport, ReportError, argv_of as engine_argv_of,
                      choose, decode_report, nested_roots, reached_roots)
 from .gitmerge import gostr
 from .gitmerge.ctx import Ctx, GoError, background
@@ -261,13 +262,13 @@ def _checks(name: str, worktree: str, base: str, engine: str, r: runner.Runner,
     judged (an engine that answered nothing usable)."""
     checks: List[Dict[str, Any]] = []
     rep, why = _report(worktree, base, engine, r, log_dir)
-    if why:
-        return checks, why
+    if why or rep is None:
+        return checks, why or "the scope engine answered nothing usable"
     chosen, _ = choose(rep, TIER_LIGHT)
     for d in reached_roots(nested_roots(worktree), rep.paths or []):
         nrep, nwhy = _report(os.path.join(worktree, d), base, engine, r, log_dir)
-        if nwhy:
-            return checks, nwhy
+        if nwhy or nrep is None:
+            return checks, nwhy or "the scope engine answered nothing usable"
         nchosen, _ = choose(nrep, TIER_LIGHT)
         chosen += [EngineCommand(name=d + "/" + c.name, phase=c.phase,
                                  cmd="cd " + _quote(d) + " && " + c.cmd,
@@ -281,7 +282,7 @@ def _checks(name: str, worktree: str, base: str, engine: str, r: runner.Runner,
             checks.append({"name": c.name, "cmd": c.cmd, "status": "skip", "why": why})
             continue
         try:
-            t = duration.parse(gostr.trim_space(c.timeout)) / duration.SECOND
+            t = duration.parse(trim_space(c.timeout)) / duration.SECOND
         except ValueError:
             t = 0.0
         er = r.exec(log_dir, runner.ExecSpec(argv=runner.bash_argv(c.cmd), dir=worktree,
@@ -303,7 +304,7 @@ def _checks(name: str, worktree: str, base: str, engine: str, r: runner.Runner,
 
 
 def _report(worktree: str, base: str, engine: str, r: runner.Runner,
-            log_dir: str) -> Tuple[Optional[Any], str]:
+            log_dir: str) -> Tuple[Optional[EngineReport], str]:
     """The engine's light report over worktree, or why there is none. The
     plan is asked for ``--light --base`` explicitly: the post-merge run
     has no verified head of its own to measure against — the landing's
@@ -335,6 +336,8 @@ def _revert(name: str, r_dir: str, e: Dict[str, Any], g: Git) -> Tuple[str, str]
     stands — the revert lost its own race)."""
     base, mc, pre = str(e.get("base") or ""), str(e.get("merge_commit") or ""), str(e.get("pre_head") or "")
     kind = e.get("revert") if isinstance(e.get("revert"), dict) else {}
+    if not isinstance(kind, dict):
+        kind = {}
     try:
         if kind.get("kind") == "update-ref" and kind.get("source"):
             g.git(str(kind["source"]), "update-ref", "refs/heads/" + base, pre, mc)

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Any, Callable, Dict, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from .gitworld import GitCase, Repo, git, write
 from .test_merge import merge
@@ -58,9 +58,9 @@ class OptimisticSwitchTest(unittest.TestCase):
 class _DiffGit:
     """A git stub answering the intersection's two diff calls."""
 
-    def __init__(self, moved_files: list, ticket_files: list) -> None:
+    def __init__(self, moved_files: List[str], ticket_files: List[str]) -> None:
         self.moved_files, self.ticket_files = moved_files, ticket_files
-        self.diffs: list = []
+        self.diffs: List[Any] = []
 
     def git(self, cwd: str, *args: str) -> str:
         if args[:2] == ("diff", "--name-only"):
@@ -136,9 +136,9 @@ class ForgeJudgementTest(unittest.TestCase):
                                head="h" * 40, published="h" * 40, dir="/tmp/app", verified_base="v" * 40)
 
     class FakeGit:
-        def __init__(self, moved_files: list, ticket_files: list) -> None:
+        def __init__(self, moved_files: List[str], ticket_files: List[str]) -> None:
             self.state = "OPEN"
-            self.calls: list = []
+            self.calls: List[Any] = []
             self.moved_files, self.ticket_files = moved_files, ticket_files
 
         def view_pr(self, cwd: str, url: str) -> Any:
@@ -320,7 +320,7 @@ class RacingGit:
     def __init__(self, inner: Any, race: Callable[[], None]) -> None:
         self.inner, self.race, self.raced = inner, race, False
 
-    def _maybe_race(self, args: tuple) -> None:
+    def _maybe_race(self, args: Tuple[str, ...]) -> None:
         if (not self.raced and args and len(args) >= 2
                 and args[0] in ("update-ref", "push")):
             self.raced = True
@@ -328,19 +328,19 @@ class RacingGit:
 
     def git(self, cwd: str, *args: str) -> str:
         self._maybe_race(args)
-        return self.inner.git(cwd, *args)
+        return str(self.inner.git(cwd, *args))
 
     def fetch(self, cwd: str, *branches: str) -> None:
         self.inner.fetch(cwd, *branches)
 
     def rev(self, cwd: str, ref: str) -> str:
-        return self.inner.rev(cwd, ref)
+        return str(self.inner.rev(cwd, ref))
 
     def remote_branch_contains(self, cwd: str, branch: str, commit: str) -> bool:
-        return self.inner.remote_branch_contains(cwd, branch, commit)
+        return bool(self.inner.remote_branch_contains(cwd, branch, commit))
 
     def default_branch(self, cwd: str) -> str:
-        return self.inner.default_branch(cwd)
+        return str(self.inner.default_branch(cwd))
 
 
 class CasRejudgeTest(_LocalFixture):
@@ -426,7 +426,7 @@ class SwitchWiringTest(_LocalFixture):
         landing = os.path.join(self.tmp, "landing.json")
         e = dict(os.environ)
         e.update(env)
-        proc = subprocess.run([sys.executable, merge.__file__, "--capsule", self.tmp,
+        proc = subprocess.run([sys.executable, cast(str, merge.__file__), "--capsule", self.tmp,
                                "--publish", os.path.join(self.tmp, "publish.json"),
                                "--verified", os.path.join(self.tmp, "verified.json"),
                                "--landing-out", landing, "--json", "--out", out],
