@@ -631,8 +631,8 @@ the candidate list recomposed from it over the lane's own lists, read from
 the capsule's lane snapshot (the lane the claim pinned: an edit of a lane
 never reaches a work item in flight);
 an in-flight dispatch is never killed, and the step's current model is
-located by identity in the new list (a model the edit removed falls back to
-the new list head). A step's FIRST allocation — no anchor in the live list
+located by identity in the new list (a model the edit removed falls to
+the FIRST allocation below). A step's FIRST allocation — no anchor in the live list
 yet: a fresh step, a rewound reset target, an anchor an edit removed — takes
 the first candidate of the list no other in-flight dispatch of the same
 daemon holds, and a fully held chain answers the list head: concurrent
@@ -892,8 +892,11 @@ steps:
 Every step runs on its own key: the manual `pf submit --models` list,
 else `steps.<project>.<step id>`, else the step's `model_candidates`,
 else `steps.<project>.default.models`, else the bundle's
-`defaults.model_candidates`; the first candidate runs, read
-fresh at every dispatch. Develop's verification runs `verify.py` on the
+`defaults.model_candidates`; the list is read
+fresh at every dispatch, and a step with no anchor in the live list is
+allocated the first candidate no other in-flight dispatch of the same
+daemon holds — the list head when all are held — while an anchored step
+keeps its candidate (occupancy never consulted). Develop's verification runs `verify.py` on the
 lane's `cheap` tier, overridden by its own key or the project default like
 any step; the integration lane's four steps (`collect`, `revert`,
 `full-gate`, `close`) each run on their own key — their lane tiers are
