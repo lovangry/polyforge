@@ -148,3 +148,15 @@ func CandidatePointer(anchor string, attempts []capsule.Attempt, candidates []st
 	n, _ := pendingAdvance(attempts, anchor)
 	return min(idx+n, len(candidates)-1)
 }
+
+// DispatchCandidate answers the step's dispatch-time candidate under the
+// occupancy-aware first allocation (polyforge#49). A step with no anchor
+// in the live list — a fresh step, a rewound reset target, or an anchor the
+// recomposed list no longer carries — is allocated the first candidate of
+// the list the occupied predicate does not hold; with every candidate held
+// it answers the list head (never an error, never a wait). An anchored step
+// answers the plain pointer (see CandidatePointer) — occupancy never moves
+// an anchored step.
+func DispatchCandidate(anchor string, attempts []capsule.Attempt, candidates []string, occupied func(string) bool) string {
+	return "" // signature ahead of its red test (zero value)
+}
