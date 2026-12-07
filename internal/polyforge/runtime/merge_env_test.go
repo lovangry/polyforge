@@ -99,6 +99,14 @@ func TestMergeEnvFor(t *testing.T) {
 		t.Fatalf("a yaml that does not parse: %v, want none (the composition refuses the dispatch)", got)
 	}
 
+	// the greyroll's one-switch rollback needs no re-claim: the whole
+	// section removed again answers the off mode alone, read live by the
+	// next dispatch
+	writeWorkspaceYaml(t, ws, "steps:\n  proj:\n    fix: { models: [pi:a/one] }\n")
+	if got := env(); !slices.Equal(got, []string{spawn.EnvMergeOptimistic + "=off"}) {
+		t.Fatalf("the section removed again: %v, want the off mode alone", got)
+	}
+
 	if got := r.mergeEnvFor("unmapped")(); got != nil {
 		t.Fatalf("an unmapped project: %v, want none", got)
 	}
