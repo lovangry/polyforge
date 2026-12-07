@@ -26,6 +26,7 @@ import (
 	"github.com/silgrid/polyforge/internal/common/api"
 	"github.com/silgrid/polyforge/internal/common/capsule"
 	"github.com/silgrid/polyforge/internal/common/protocol"
+	"github.com/silgrid/polyforge/internal/common/spawn"
 	"github.com/silgrid/polyforge/internal/common/workflow"
 	"github.com/silgrid/polyforge/internal/polyforge/gitops"
 	"github.com/silgrid/polyforge/internal/polyforge/workspace"
@@ -303,6 +304,7 @@ func (r *Runtime) startEngine(ctx context.Context, j *job, interruptedCause stri
 		Spawner:          r.spawner,
 		StepEnded:        r.stepEnded(j.wi),
 		Compose:          r.composeFor(j.capsuleDir, project, bundle, manual),
+		MergeEnv:         r.mergeEnvFor(j.project),
 		InterruptedCause: interruptedCause,
 		OwnerWait: func(waiting bool) {
 			j.mu.Lock()
@@ -367,6 +369,29 @@ func (r *Runtime) composeFor(capsuleDir, project, bundle string, manual []string
 			ov = capsule.StepOverrides{}
 		}
 		return workspace.ComposeCandidatesWithOverlay(fm, wcfg, project, manual, ov), nil
+	}
+}
+
+// mergeEnvFor builds the dispatch-time merge-gate env of one job's
+// project (polyforge#50): the workspace yaml's live `merge:` section
+// (read through the same dispatchWorkspace as the candidate
+// composition) read again at every call — an edit governs the next
+// dispatch, so the greyroll's one-switch rollback needs no re-claim. A
+// yaml that does not parse answers none: the same dispatch's candidate
+// composition reads the same file and refuses the dispatch
+// (DAEMON-414), so the env never runs ahead of it.
+func (r *Runtime) mergeEnvFor(project string) func() []string {
+	return func() []string {
+		wcfg, err := r.dispatchWorkspace(project)
+		if err != nil {
+			return nil
+		}
+		mode, whitelist := wcfg.OptimisticMerge(project)
+		out := []string{spawn.EnvMergeOptimistic + "=" + mode}
+		if len(whitelist) > 0 {
+			out = append(out, spawn.EnvMergeWhitelist+"="+strings.Join(whitelist, ","))
+		}
+		return out
 	}
 }
 

@@ -39,5 +39,35 @@ class PinSkillTextTest(unittest.TestCase):
         self.assertIn("an unpinned repo lands on the default branch, exactly as before", skill)
 
 
+class PostMergeSkillTextTest(unittest.TestCase):
+    """merge.md teaches the optimistic landing's post-merge light
+    verification (polyforge#50): the command — never the agent — reverts a
+    red landing's baseline to the landing's predecessor and writes the fix
+    ticket; the agent files it with the one pre-written `pf step hub file`
+    line, hands off `done` (a red post-merge is no FAIL), and reports each
+    landing's post_merge outcome in its hand-off."""
+
+    def test_the_optimistic_landing_and_its_post_merge_verification(self) -> None:
+        skill = folded(MERGE_SKILL)
+        # the landing: opt-in, zero intersection, the record's mark
+        self.assertIn("intersect none of the default branch's new commits", skill)
+        self.assertIn("`mode: optimistic`", skill)
+        # the verification: at the merge commit, inside the merge lock
+        self.assertIn("runs the light verification at the merge commit itself, inside the merge lock", skill)
+        # the red one: the command reverts and writes; the agent only files
+        self.assertIn("reverts the baseline to the landing's predecessor", skill)
+        self.assertIn("You never revert the baseline, and you never write the fix ticket yourself", skill)
+        self.assertIn("`pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop", skill)
+        # the red post-merge keeps the gate green
+        self.assertIn("the gate stays green", skill)
+        # the crash window: the pending entry the re-run resumes
+        self.assertIn("the re-run resumes it", skill)
+
+    def test_the_hand_off_reports_the_post_merge_outcome(self) -> None:
+        skill = folded(MERGE_SKILL)
+        self.assertIn("each optimistic landing's `post_merge` outcome", skill)
+        self.assertIn("the fix ticket's key when one was filed", skill)
+
+
 if __name__ == "__main__":
     unittest.main()

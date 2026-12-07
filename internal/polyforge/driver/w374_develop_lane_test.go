@@ -101,8 +101,12 @@ func TestShippedDevelopLaneShape(t *testing.T) {
 	}
 	// merge registers the landing as the wrap's `integration` attr (contract
 	// 3's `handoff: landing`): wrap_attrs: [integration]
-	if m := lane.Step("merge"); m.Waivable || strings.Join(m.WrapAttrs, ",") != "integration" || m.Resources == nil || m.Resources.Heavy() || !m.Resources.Holds(workflow.LockMerge) || m.ToolMinutes != 10 {
-		t.Fatalf("develop/merge must hold the merge lock, a 10-minute tool window and register the landing as the wrap's integration attr (wrap_attrs: [integration]): %+v", m)
+	// polyforge#50: the optimistic landing's post-merge light verification runs
+	// inside the step — the same window verification's light run ends in its
+	// own time under (a bound, never a spend), and the fix ticket it opens is
+	// a `pf step hub file` write (hub.verbs)
+	if m := lane.Step("merge"); m.Waivable || strings.Join(m.WrapAttrs, ",") != "integration" || m.Resources == nil || m.Resources.Heavy() || !m.Resources.Holds(workflow.LockMerge) || m.ToolMinutes != 90 || m.WallMinutes != 150 || strings.Join(m.Hub, ",") != "file" {
+		t.Fatalf("develop/merge must hold the merge lock, a 90-minute tool and 150-minute wall window, the `file` hub verb and register the landing as the wrap's integration attr (wrap_attrs: [integration]): %+v", m)
 	}
 }
 
@@ -191,8 +195,9 @@ func TestShippedDevelopLanePromptsRender(t *testing.T) {
 			// contract 3's verify-first of publish's repos against the verified heads
 			"**publish's hand-off against the verified heads.**",
 			// contract 3's `state: landed` handoff: the landing record the command writes, registered for the wrap
-			// (the squash era: each repo's `how` — squash for this run's landing, merged_elsewhere for a landing-rule take)
-			"`{state: landed, repos: [{repo, pr, head, how, light_verified_head, merge_commit, accepted?}], merge_commits}`",
+			// (the squash era: each repo's `how` — squash for this run's landing, merged_elsewhere for a landing-rule take;
+			// polyforge#50: an optimistic landing carries `mode` and its post-merge light verification's `post_merge`)
+			"`{state: landed, repos: [{repo, pr, head, how, light_verified_head, merge_commit, mode?, post_merge?, accepted?}], merge_commits}`",
 			"`pf step hub wrap-attrs integration @artifacts/merge/landing.json`",
 			// contract 3's `merged_elsewhere` mapping is the command's: the landing rules
 			// (the squash era: a squash landing whose tree is exactly the verified head's is the third take)
@@ -270,5 +275,56 @@ func TestDevelopMergeWritesTheWrapBeforeItDelivers(t *testing.T) {
 	deliver := strings.Index(route, "hand off `done`")
 	if wrap < 0 || deliver < 0 || wrap > deliver {
 		t.Fatalf("the merge skill's pass route must have the wrap summary written before the pass is handed off (wrap at %d, hand-off at %d):\n%s", wrap, deliver, route)
+	}
+}
+
+// TestShippedDevelopMergeOptimisticLanding (polyforge#50): the merge
+// step runs the optimistic landing's post-merge light verification
+// itself — inside the merge lock, under the same bound-style window
+// verification's light run ends in its own time under — and the red one's
+// fix ticket is a `pf step hub file` write the skill pre-writes (the
+// step declares hub.verbs: [file]). The skill names the landing's record
+// (`mode: optimistic` and its `post_merge` outcome), the revert the
+// command performs (never the agent), the fix ticket the command writes
+// (never the agent), and the pending entry a crash leaves for the re-run
+// to resume.
+func TestShippedDevelopMergeOptimisticLanding(t *testing.T) {
+	wf, err := LoadWorkflow(filepath.Join(shippedWorkflowsDir, developBundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane, err := workflow.LoadStrict(filepath.Join(shippedWorkflowsDir, developBundle))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := lane.Step("merge")
+	if m.ToolMinutes != 90 || m.WallMinutes != 150 {
+		t.Fatalf("develop/merge's window must bound the post-merge light run (tool 90 / wall 150, a bound never a spend): %+v", m)
+	}
+	if strings.Join(m.Hub, ",") != "file" {
+		t.Fatalf("develop/merge must carry the `file` hub verb (the post-merge red's fix ticket): %+v", m)
+	}
+	if !wf.step("merge").Gate || wf.step("merge").OnFail.Target != "sync" {
+		t.Fatalf("develop/merge stays a gate rewinding to sync: %+v", wf.step("merge"))
+	}
+	p := spawnStepPrompt(t, developBundle, "merge")
+	flat := strings.Join(strings.Fields(p), " ")
+	for _, w := range []string{
+		// the landing itself: opt-in, zero file intersection, the record's mark
+		"the published change's files intersect none of the default branch's new commits",
+		"`mode: optimistic`",
+		// the post-merge light verification inside the merge lock
+		"runs the light verification at the merge commit itself, inside the merge lock",
+		// the red one: the command reverts and writes the fix ticket; the agent
+		// files it with the one pre-written line — never reverts or writes it
+		"reverts the baseline to the landing's predecessor",
+		"You never revert the baseline, and you never write the fix ticket yourself",
+		"`pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop",
+		// the crash window: the pending entry the re-run resumes
+		"the re-run resumes it",
+	} {
+		if !strings.Contains(flat, strings.Join(strings.Fields(w), " ")) {
+			t.Errorf("develop/merge prompt must carry %q", w)
+		}
 	}
 }

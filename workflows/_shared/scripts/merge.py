@@ -11,6 +11,23 @@ squash lands on it (a no-forge repo's local landing switches to it and
 pushes it). An unpinned repo keeps the default-branch behavior above,
 exactly.
 
+A default branch that moved since verification still takes the landing
+when the work item's optimistic switch allows it — the daemon's live
+read of the workspace yaml's ``merge.<project>.optimistic``
+(``PF_MERGE_OPTIMISTIC``: ``off | whitelist | on``, default ``off``)
+judging the work item's slug against ``PF_MERGE_OPTIMISTIC_WHITELIST``'s
+comma-separated slugs (the slug of
+``runtime-state/work-item.json``): the move's files
+(``verified_base..current_base``) and this ticket's verified diff
+(``verified_base..head``) must touch no same file — file-level,
+conservative: the same file changed in different regions still counts —
+and the squash then lands directly on the moved baseline, its records
+marked ``mode: optimistic``. A move that shares a file keeps the refusal
+above, exactly (sync, verify and publish again); a landing that loses its
+compare-and-swap — the baseline moved again under it — is rejudged once
+against the newer baseline and lands there when the intersection is
+still empty, else refuses. Off keeps today's behavior byte for byte.
+
 Usage (from the capsule root, or with --capsule)::
 
     "$PF_PYTHON" "$PF_SHARED_DIR/scripts/merge.py" --publish <publish.json> --verified <result.json> \\
@@ -59,11 +76,16 @@ The result's details::
 ``--landing-out`` (the merge skill registers it with ``pf step hub
 wrap-attrs integration``) is written atomically on exit 0 — the landing
 record: ``{state: landed, repos: [{repo, pr, head, how, light_verified_head,
-merge_commit, accepted}], merge_commits}``, per landed repo its name, PR and
+merge_commit, mode, post_merge, accepted}], merge_commits}``, per landed repo its name, PR and
 merge commit, the verified head as its light-verified head, and as its head
 the verified head (``how: squash``) or, for a merge made elsewhere
 (``merged_elsewhere``), the merge's branch side (else the verified head)
-with ``accepted: true``. It carries no waiver. On any other exit a stale
+with ``accepted: true`` — ``mode: optimistic`` when this run landed on a
+moved baseline, with ``post_merge`` the outcome of its light verification
+at the merge commit (passed | reverted | revert-failed | superseded:
+pfstep/postmerge reverts the baseline to the landing's predecessor and
+opens ``artifacts/merge/fix-ticket.md`` when it is red, the gate stays
+green). It carries no waiver. On any other exit a stale
 landing file is removed.
 
 Exit 0: every published PR and no-forge repo is landed with a merge commit. Exit 1: a
@@ -71,7 +93,8 @@ PR moved (its head is not the verified one), is closed or retargeted, was merged
 elsewhere off the verified head, or the forge refused the merge. Exit 2: not judged — an
 unreadable publish or verified file, a missing verified head, a no-forge
 entry with no title, a task repo
-missing, gh or git unreachable, the deadline — or the invocation unusable.
+missing, gh or git unreachable, the deadline, a post-merge verification the
+deadline interrupted or could not run — or the invocation unusable.
 """
 
 import os
@@ -86,8 +109,9 @@ import traceback  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from typing import Any, Dict, List, Mapping, Optional  # noqa: E402
 
-from pfstep import atomic, jsonout, runner  # noqa: E402
+from pfstep import atomic, jsonout, postmerge, runner  # noqa: E402
 from pfstep import repopin  # noqa: E402
+from pfstep.engine import default_engine  # noqa: E402
 from pfstep.invoke import Invocation, duration_flag, go_list  # noqa: E402
 from pfstep.gitmerge import gostr  # noqa: E402
 from pfstep.gitmerge.ctx import Ctx, GoError, background  # noqa: E402
@@ -99,6 +123,15 @@ NAME = "merge.py"
 HOW_MERGED = "merged"
 HOW_SQUASH = "squash"
 HOW_MERGED_ELSEWHERE = "merged_elsewhere"
+
+# The optimistic landing's mark (the landing record's ``mode``) and its
+# environment (the daemon's live read of the workspace yaml's
+# merge.<project>.optimistic — polyforge#50): the mode (off | whitelist |
+# on, default off) and the whitelist's comma-separated work item slugs,
+# judged against the slug of runtime-state/work-item.json.
+MODE_OPTIMISTIC = "optimistic"
+ENV_OPTIMISTIC = "PF_MERGE_OPTIMISTIC"
+ENV_OPTIMISTIC_WHITELIST = "PF_MERGE_OPTIMISTIC_WHITELIST"
 
 
 @dataclass
@@ -136,6 +169,14 @@ class MergeRepo:
     verified_base: str = ""
     base: str = ""
     tip: str = ""
+    # mode: MODE_OPTIMISTIC when this run landed on a moved baseline (the
+    # optimistic landing); "" for an ordinary one — a record without the
+    # mark is today's landing, exactly
+    mode: str = ""
+    # post_merge: the optimistic landing's post-merge light verification
+    # outcome (pfstep/postmerge: passed | reverted | revert-failed |
+    # superseded | interrupted); "" when there was nothing to verify
+    post_merge: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {"name": self.name, "pr_url": self.pr_url, "branch": self.branch, "head": self.head}
@@ -150,17 +191,91 @@ class MergeRepo:
             d["stash_conflict"] = True
         if self.no_forge:
             d["no_pr"] = True
+        if self.mode:
+            d["mode"] = self.mode
+        if self.post_merge:
+            d["post_merge"] = self.post_merge
         if self.why:
             d["why"] = self.why
         return d
 
 
-def default_branch_update_reason(verified_base: str, current_base: str) -> str:
-    """Return the merge failure reason when the verified default moved."""
+def default_branch_update_reason(verified_base: str, current_base: str, optimistic: bool = False) -> str:
+    """Return the merge judgement of the verified default: "" when it
+    stands where verification saw it; MODE_OPTIMISTIC when it moved and
+    this work item lands optimistically (the intersection decides next);
+    else the sync-back reason of the move. The sentinel never reaches a
+    record: its callers either land (r.mode carries the mark) or fall
+    back to the reason of the move."""
     if verified_base == current_base:
         return ""
+    if optimistic:
+        return MODE_OPTIMISTIC
     return ("the default branch moved since verification (verified %s, now %s); "
             "sync, verify and publish again" % (gostr.short(verified_base), gostr.short(current_base)))
+
+
+def intersection_files(g: Git, dir: str, verified_base: str, current_base: str, head: str) -> List[str]:
+    """The files both the moved baseline and this ticket's verified diff
+    touch: ``git diff --name-only verified_base current_base`` (the move)
+    against ``verified_base head`` (this ticket's published diff) —
+    file-level and conservative: the same file changed in different
+    regions still counts."""
+    base_side = {line for line in g.git(dir, "diff", "--name-only", verified_base, current_base).splitlines() if line}
+    if not base_side:
+        return []
+    head_side = {line for line in g.git(dir, "diff", "--name-only", verified_base, head).splitlines() if line}
+    return sorted(base_side & head_side)
+
+
+def optimistic_reason(g: Git, r: MergeRepo, current_base: str, allowed: bool) -> str:
+    """The moved-baseline judgement of one repo — the merge's decision
+    core (polyforge#50): "" when this run lands optimistically on the
+    moved baseline (r.mode carries the mark), the sync-back reason when it
+    cannot: the switch is off, or the move and this ticket's verified
+    diff touch a same file — the reason then today's words exactly."""
+    reason = default_branch_update_reason(r.verified_base, current_base, allowed)
+    if reason != MODE_OPTIMISTIC:
+        r.mode = ""
+        return reason
+    files = intersection_files(g, r.dir, r.verified_base, current_base, r.head)
+    if files:
+        r.mode = ""
+        return default_branch_update_reason(r.verified_base, current_base)
+    r.mode = MODE_OPTIMISTIC
+    return ""
+
+
+def optimistic_allowed(env: Mapping[str, str], slug: str) -> bool:
+    """The work item's optimistic-landing switch, the daemon's live read
+    of the workspace yaml's merge.<project>.optimistic: the
+    PF_MERGE_OPTIMISTIC mode (off | whitelist | on, default off) judging
+    the work item's slug against the PF_MERGE_OPTIMISTIC_WHITELIST's
+    comma-separated slugs."""
+    mode = gostr.trim_text(env.get(ENV_OPTIMISTIC, ""))
+    if mode == "on":
+        return True
+    if mode == "whitelist":
+        listed = [gostr.trim_text(s) for s in env.get(ENV_OPTIMISTIC_WHITELIST, "").split(",")]
+        return slug != "" and slug in listed
+    return False
+
+
+def work_item_slug(capsule: str) -> str:
+    """The work item's slug (runtime-state/work-item.json), "" when absent
+    or unreadable: the whitelist's gray-release subject."""
+    try:
+        with open(os.path.join(capsule, "runtime-state", "work-item.json"), "rb") as f:
+            doc = json.loads(f.read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return ""
+    slug = doc.get("slug") if isinstance(doc, dict) else None
+    return slug if isinstance(slug, str) else ""
+
+
+class BaselineMoved(GoError):
+    """The baseline moved under a landing attempt — its compare-and-swap
+    lost; the optimistic landing rejudges against the newer baseline."""
 
 
 class Details:
@@ -215,6 +330,10 @@ def landing_of(d: Details) -> Dict[str, Any]:
             e["light_verified_head"] = r.head
         if r.merge_commit or r.how == "nothing":
             e["merge_commit"] = r.merge_commit
+        if r.mode:
+            e["mode"] = r.mode
+        if r.post_merge:
+            e["post_merge"] = r.post_merge
         if r.how == HOW_MERGED_ELSEWHERE:
             e["accepted"] = True
         repos.append(e)
@@ -234,10 +353,33 @@ def remove_stale(*paths: str) -> None:
 
 
 class Merge:
-    def __init__(self, inv: Invocation, g: Git, ctx: Ctx) -> None:
+    def __init__(self, inv: Invocation, g: Git, ctx: Ctx, optimistic: bool = False,
+                 capsule: str = "") -> None:
         self.inv = inv
         self.g = g
         self.ctx = ctx
+        # the work item's optimistic-landing switch (PF_MERGE_OPTIMISTIC,
+        # PF_MERGE_OPTIMISTIC_WHITELIST, run()'s read): False keeps today's
+        # behavior exactly
+        self.optimistic = optimistic
+        # the capsule root the optimistic landing's pending post-merge
+        # entry is recorded under ("" = none: run()'s tests)
+        self.capsule = capsule
+
+    def _mark_pending(self, r: MergeRepo, merge_commit: str, revert_kind: str, source: str) -> None:
+        """The optimistic landing's pending post-merge entry, written the
+        moment the squash is on the baseline — the crash window between
+        the landing and its verification is held by the record. A record
+        that cannot be written never faults the landing: said aloud, the
+        post-merge verification is simply skipped."""
+        if not (self.capsule and r.mode == MODE_OPTIMISTIC and r.by_this_run and r.how == HOW_SQUASH):
+            return
+        try:
+            postmerge.mark_pending(self.capsule, r.name, merge_commit, r.base, r.head,
+                                   revert_kind, source)
+        except OSError as err:
+            self.inv.say("repos/%s: the post-merge record could not be written (%s): the landing will not be"
+                         " post-merge verified" % (r.name, err))
 
     def not_judged(self, why: str) -> int:
         """The run ends as not judged (exit 2), naming an interruption when
@@ -269,7 +411,25 @@ class Merge:
         self.inv.say("repos/%s: landed as %s (%s)" % (r.name, gostr.short(merge), r.how))
 
     def judge_local(self, r: MergeRepo) -> None:
-        """Land a no-forge publication in the origin-side baseline worktree."""
+        """Land a no-forge publication in the origin-side baseline worktree.
+        An optimistic landing that loses its compare-and-swap — the
+        baseline moved again under it — is rejudged once against the newer
+        baseline and lands there when the intersection is still empty; a
+        second miss is the refusal the freshness rule answers today."""
+        for attempt in (0, 1):
+            try:
+                self._judge_local_once(r)
+                return
+            except BaselineMoved as err:
+                if attempt:
+                    r.why = "merging %s into %s failed: %s; sync, verify and publish again" % (r.head, r.base, err)
+                    r.mode = ""
+                    return
+                self.inv.say("repos/%s: the baseline moved under the landing — rejudging against the newer baseline"
+                             % r.name)
+
+    def _judge_local_once(self, r: MergeRepo) -> None:
+        """One landing attempt of judge_local (its body)."""
         g = self.g
         try:
             # the landing target: the capsule's branch pin when set
@@ -295,10 +455,13 @@ class Merge:
             return
         if r.verified_base:
             current_base = g.rev(r.dir, "refs/remotes/origin/" + r.base)
-            moved = default_branch_update_reason(r.verified_base, current_base)
-            if moved:
-                r.why = moved + " (no forge: sync, verify and publish again)"
+            reason = optimistic_reason(g, r, current_base, self.optimistic)
+            if reason:
+                r.why = reason + " (no forge: sync, verify and publish again)"
                 return
+            if r.mode:
+                self.inv.say("repos/%s: the default branch moved since verification (now %s) but touches no file of this"
+                             " change — landing optimistically on the moved baseline" % (r.name, gostr.short(current_base)))
         # The containment judgement: a head already on origin's baseline is
         # landed — recorded as merged, not landed by this run — instead of an
         # empty re-merge that would claim by_this_run with the baseline tip as
@@ -382,20 +545,31 @@ class Merge:
                     g.git(target, "reset", "--merge")
             merge_commit = g.rev(target, "HEAD")
             if bare:
-                g.git(target, "push", "-q", "origin", "HEAD:refs/heads/" + r.base)
+                try:
+                    g.git(target, "push", "-q", "origin", "HEAD:refs/heads/" + r.base)
+                except GoError as err:
+                    raise self._baseline_moved(r, err) from None
             elif temp:
-                g.git(source, "update-ref", "refs/heads/" + r.base, merge_commit,
-                      g.rev(r.dir, "refs/remotes/origin/" + r.base))
+                expected = g.rev(r.dir, "refs/remotes/origin/" + r.base)
+                try:
+                    g.git(source, "update-ref", "refs/heads/" + r.base, merge_commit, expected)
+                except GoError as err:
+                    raise self._baseline_moved(r, err) from None
             r.merge_commit = merge_commit
             r.how, r.by_this_run = HOW_SQUASH, True
+            self._mark_pending(r, merge_commit, "push" if bare else "update-ref",
+                               "" if bare else source)
             delivery = "pushed to origin" if bare else "remote origin not pushed"
             self.inv.say("repos/%s: no forge — local %s advanced to %s; %s" %
                          (r.name, r.base, gostr.short(r.merge_commit), delivery))
             if r.stash_conflict:
                 self.inv.say("repos/%s: owner changes retained in stash %s (stash pop conflicted)" %
                              (r.name, r.stash))
+        except BaselineMoved:
+            raise
         except GoError as err:
             r.why = "merging %s into %s failed: %s; sync, verify and publish again" % (r.head, r.base, err)
+            r.mode = ""
         finally:
             if original:
                 try:
@@ -408,6 +582,15 @@ class Merge:
                     g.git(source, "worktree", "prune")
                 except GoError:
                     pass
+
+    def _baseline_moved(self, r: MergeRepo, err: GoError) -> GoError:
+        """The landing's compare-and-swap failed (bare push rejected, or the
+        update-ref's old value no longer the baseline's): a lost race when
+        this run lands optimistically — rejudged against the newer
+        baseline — else the failure itself, today's refusal."""
+        if self.optimistic and r.mode == MODE_OPTIMISTIC:
+            return BaselineMoved("the baseline moved under the landing: %s" % err)
+        return err
 
     def judge(self, details: Details) -> int:
         g, inv = self.g, self.inv
@@ -455,9 +638,13 @@ class Merge:
                         else:
                             if r.verified_base:
                                 current_base = g.rev(r.dir, "refs/remotes/origin/" + r.base)
-                                r.why = default_branch_update_reason(r.verified_base, current_base)
+                                r.why = optimistic_reason(g, r, current_base, self.optimistic)
                             if not r.why:
                                 r.title = pr.title
+                                if r.mode:
+                                    inv.say("repos/%s: the default branch moved since verification (now %s) but touches"
+                                            " no file of this change — landing optimistically on the moved baseline"
+                                            % (r.name, gostr.short(current_base)))
                                 opened.append(r)
             else:
                 r.why = "its PR %s is %s" % (r.pr_url, pr.state.lower())
@@ -488,6 +675,7 @@ class Merge:
                     else:
                         r.merge_commit, r.by_this_run, r.how = pr.merge_commit, True, HOW_SQUASH
                         self.inv.say("repos/%s: landed as %s (squash)" % (r.name, gostr.short(r.merge_commit)))
+                        self._mark_pending(r, r.merge_commit, "push", "")
                 else:
                     try:
                         self.take_landing(r, pr.merge_commit, False)
@@ -536,6 +724,8 @@ class Merge:
                 inv.summary += "; local %s advanced to %s; remote origin not pushed" % (r.base, r.merge_commit)
             if r.stash_conflict:
                 inv.summary += "; repos/%s retained stash %s" % (r.name, r.stash)
+            if r.mode == MODE_OPTIMISTIC:
+                inv.summary += "; repos/%s landed optimistically on the moved baseline" % r.name
         return 0
 
 
@@ -649,7 +839,8 @@ def run(inv: Invocation, a: argparse.Namespace, held: List[Details]) -> int:
     inv.details = details.to_dict
     held.append(details)
     ctx = Ctx(inv.deadline(a.deadline) / 1e9)
-    m = Merge(inv, Git(ctx, inv.env), ctx)
+    m = Merge(inv, Git(ctx, inv.env), ctx,
+              optimistic_allowed(inv.env, work_item_slug(capsule)), capsule)
     try:
         return m.judge(details)
     finally:
@@ -680,14 +871,42 @@ def main(argv: Optional[List[str]] = None, environ: Optional[Mapping[str, str]] 
         code = 2
     if code != 0:
         remove_stale(landing_out)
-    elif landing_out and held:
-        try:
-            atomic.write(landing_out, jsonout.dumps(landing_of(held[0])).encode("utf-8"), 0o644)
-        except OSError as err:
-            inv.summary = "every PR landed, but the landing record %s could not be written: %s" % (landing_out, err)
+    else:
+        # the optimistic landings' post-merge light verification, inside
+        # this process — the merge lock is held for the whole run. A red
+        # one reverts the baseline and opens a fix ticket without
+        # failing the gate; one that could not finish keeps the run not
+        # judged (exit 2), its entry pending for the re-run to resume
+        if held:
+            why = _post_merge(inv, a, held[0])
+            if why:
+                inv.summary = "not judged: post-merge verification %s" % why
+                code = 2
+        if code != 0:
             remove_stale(landing_out)
-            code = 2
+        elif landing_out:
+            try:
+                atomic.write(landing_out, jsonout.dumps(landing_of(held[0])).encode("utf-8"), 0o644)
+            except OSError as err:
+                inv.summary = "every PR landed, but the landing record %s could not be written: %s" % (landing_out, err)
+                remove_stale(landing_out)
+                code = 2
     return inv.finish(code)
+
+
+def _post_merge(inv: Invocation, a: argparse.Namespace, d: Details) -> str:
+    """The optimistic landings' post-merge light verification
+    (pfstep/postmerge), run inside this process under the same deadline:
+    the merge lock is held for the whole run, so the verification runs
+    inside it, never a task lane. Answers "" when it finished — a red
+    check included: a fix ticket, not a merge refusal — and why the run
+    is not judged otherwise."""
+    try:
+        return postmerge.run(os.path.abspath(a.capsule), d, inv,
+                             Ctx(inv.deadline(a.deadline) / 1e9),
+                             default_engine(inv.env))
+    except (KeyboardInterrupt, runner.Interrupted):
+        return "was interrupted (context canceled)"
 
 
 if __name__ == "__main__":

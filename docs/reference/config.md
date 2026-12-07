@@ -904,6 +904,48 @@ placeholders, so the step's key or the project default governs — and
 dispatch no sub-agent. The retired `verify-judge` key is stale: it governs
 nothing, and `pf doctor` names it — rename it to `verification`.
 
+### `merge:` — the merge gate's optimistic landing
+
+```yaml
+merge:
+  cpm-for-legal:                       # a project of this workspace
+    optimistic: whitelist             # off | whitelist | on (default off)
+    whitelist: [cpm-for-legal#805, cpm-for-legal#806]   # the `whitelist` mode's work-item slugs
+```
+
+Develop's merge gate fails a work item whose default branch moved since
+verification — that is the lane's rule. The `merge:` section opts a
+project's work items into its one exception, the optimistic landing
+(polyforge#50): with `optimistic: on` (or `whitelist`, only the slugs in
+`whitelist` — the slug a person knows the ticket by, `cpm-for-legal#805`), a
+repo whose published change intersects none of the default branch's new
+commits is squashed straight onto the moved baseline and then light-verified
+at its merge commit, inside the merge lock; a red one restores the baseline
+to the landing's predecessor and leaves a fix ticket the step files. The
+full semantics — the record's `mode: optimistic` and `post_merge` outcome,
+the revert's compare-and-swap, the pending entry a crash leaves for the
+re-run — are the [workflow
+contract](workflow-contract.md#the-optimistic-landing-develops-merge)'s,
+which also carries the gray rollout's three steps (a pilot in `whitelist`,
+the revert proven to work, then `on`).
+
+- **Read live at every dispatch**, never frozen at the claim: one edit of
+  the yaml is the whole rollback — a switched-off project's next dispatch
+  fails to `sync` again, exactly as before, no re-release needed.
+- **Written by hand** (like `tiers:` — `pf config set` writes a
+  workspace's `steps.<project>.<step-id>.models|skip` keys only): a
+  hand edit loads strictly or refuses whole, naming the file, the line and
+  the reason. `optimistic` takes `off`, `whitelist` or `on` — anything else
+  is a load error — and `whitelist` is read only in `whitelist` mode
+  (declared-but-empty in another mode loads and governs nothing); an empty
+  project entry (`merge: <project>:` with nothing under it) is a load
+  error, as is any key but `optimistic` and `whitelist` under a project.
+- **An entry for a project no workspace of cli.toml maps is refused** at a
+  load, naming it — as `steps:` and `tiers:` entries are.
+- **Develop only.** Micro's merge gate lands no optimistic landing (its
+  evidence records no base to judge against); a `merge:` entry for a
+  micro-only project loads and governs nothing there.
+
 ### `integrate:` — removed
 
 The daemon no longer files integration batches on its own: a batch is

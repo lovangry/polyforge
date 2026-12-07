@@ -16,6 +16,10 @@
 //	  <project-name>:                    # one entry per project of this workspace
 //	    <tier>: { models: [...] }        # the list of a step's model_tier
 //	                                     # (cheap, mid, ...) in every bundle
+//	merge:                               # optional section (polyforge#50)
+//	  <project-name>:                    # one entry per project of this workspace
+//	    optimistic: off|whitelist|on    # the merge gate's optimistic landing
+//	    whitelist: [<slug>…]             # the slugs the `whitelist` mode lands
 //
 // The summarize lane and the memory policy are no part of this file: they
 // are cli.toml's [summarize] table and [memory_policy."<path>".<entry>]
@@ -121,11 +125,27 @@ type Config struct {
 	// bundle's own tier table, below the step's own yaml key. nil when the
 	// section is absent.
 	Tiers map[string]map[string][]string
+	// Merge is project name → the `merge:` section's settings (the merge
+	// gate's optimistic landing switch). nil when the section is absent.
+	Merge map[string]MergeSettings
 }
 
 // TiersKey is the optional top-level section of the per-project tier
 // lists (workflow contract 2): tiers.<project>.<tier>.models.
 const TiersKey = "tiers"
+
+// MergeKey is the optional top-level section of the merge gate's
+// optimistic landing switch: merge.<project>.optimistic (and the
+// whitelist the `whitelist` mode lands for).
+const MergeKey = "merge"
+
+// MergeSettings is one project's `merge:` section: the optimistic
+// landing mode (off | whitelist | on) and the work-item slugs the
+// `whitelist` mode lands optimistically.
+type MergeSettings struct {
+	Optimistic string
+	Whitelist  []string
+}
 
 // IntegrateKey is the removed top-level section of the daemon's automatic
 // batch trigger: a file still carrying it is refused whole with
@@ -213,7 +233,7 @@ func parse(raw []byte, projects []string) (*Config, string) {
 	if reason != "" {
 		return nil, reason
 	}
-	var stepsNode, tiersNode *yaml.Node
+	var stepsNode, tiersNode, mergeNode *yaml.Node
 	cfg := &Config{}
 	for _, kv := range top {
 		switch kv.key {
@@ -223,6 +243,8 @@ func parse(raw []byte, projects []string) (*Config, string) {
 			return nil, "`" + IntegrateKey + ":` " + IntegrateRemovedHint
 		case TiersKey:
 			tiersNode = kv.val
+		case MergeKey:
+			mergeNode = kv.val
 		case SummarizeKey, MemoryPolicyKey:
 			secs, err := LegacySections(raw)
 			if err != nil || len(secs) == 0 {
@@ -230,7 +252,7 @@ func parse(raw []byte, projects []string) (*Config, string) {
 			}
 			return nil, LegacyReason(secs)
 		default:
-			return nil, fmt.Sprintf("unknown top-level key %q (only `steps` and `tiers`)", kv.key)
+			return nil, fmt.Sprintf("unknown top-level key %q (only `steps`, `tiers` and `%s`)", kv.key, MergeKey)
 		}
 	}
 	var unmapped []string
@@ -241,6 +263,18 @@ func parse(raw []byte, projects []string) (*Config, string) {
 		}
 		cfg.Tiers = tiers
 		unmapped = more
+	}
+	if mergeNode != nil && !isNull(mergeNode) {
+		merges, more, reason := mergeSection(mergeNode, projects)
+		if reason != "" {
+			return nil, reason
+		}
+		cfg.Merge = merges
+		for _, p := range more {
+			if !contains(unmapped, p) {
+				unmapped = append(unmapped, p)
+			}
+		}
 	}
 	if stepsNode == nil || isNull(stepsNode) {
 		if len(unmapped) > 0 {
@@ -308,6 +342,19 @@ func unmappedReason(unmapped, projects []string) string {
 	return fmt.Sprintf("project(s) %s are not mapped to this workspace in cli.toml (it maps: %s)", strings.Join(unmapped, ", "), strings.Join(projects, ", "))
 }
 
+// OptimisticMerge answers the project's optimistic landing mode and its
+// whitelist (off, nil when nothing was declared).
+func (c *Config) OptimisticMerge(project string) (string, []string) {
+	if c == nil || c.Merge == nil {
+		return "off", nil
+	}
+	s, ok := c.Merge[project]
+	if !ok {
+		return "off", nil
+	}
+	return s.Optimistic, s.Whitelist
+}
+
 // tiersSection reads the `tiers:` section (workflow contract 2): a mapping
 // of project → tier name → `{ models: [...] }`, at least one tier per
 // project, `models` the only key of a tier entry (a declared-but-empty
@@ -362,6 +409,79 @@ func tiersSection(n *yaml.Node, projects []string) (map[string]map[string][]stri
 			}
 			out[project][tkv.key] = list
 		}
+	}
+	return out, unmapped, ""
+}
+
+// mergeSection reads the `merge:` section — the merge gate's optimistic
+// landing switch: a mapping of project → `{ optimistic: off | whitelist
+// | on, whitelist: [slugs] }`, `optimistic` defaulting to off and
+// `whitelist` (read only in `whitelist` mode) to an empty list; every
+// other key or shape is refused. It answers the settings and the
+// project keys not among projects (nil skips that check).
+func mergeSection(n *yaml.Node, projects []string) (map[string]MergeSettings, []string, string) {
+	if n.Kind != yaml.MappingNode {
+		return nil, nil, MergeKey + ": must be a mapping of project → `{ optimistic: …, whitelist: […] }`"
+	}
+	byProject, reason := mapping(n, MergeKey)
+	if reason != "" {
+		return nil, nil, reason
+	}
+	out := make(map[string]MergeSettings, len(byProject))
+	var unmapped []string
+	for _, pkv := range byProject {
+		project, pn := pkv.key, pkv.val
+		where := MergeKey + "." + project
+		if projects != nil && !contains(projects, project) {
+			unmapped = append(unmapped, project)
+		}
+		if isNull(pn) || (pn.Kind == yaml.MappingNode && len(pn.Content) == 0) {
+			return nil, nil, where + ": entry is empty — declare `optimistic` or `whitelist`, or remove it"
+		}
+		if pn.Kind != yaml.MappingNode {
+			return nil, nil, where + ": must be a mapping of `{ optimistic: …, whitelist: […] }`"
+		}
+		keys, reason := mapping(pn, where)
+		if reason != "" {
+			return nil, nil, reason
+		}
+		var s MergeSettings
+		for _, kv := range keys {
+			if kv.key != "optimistic" && kv.key != "whitelist" {
+				return nil, nil, fmt.Sprintf("%s.%s: not allowed (a project entry's keys are `optimistic` and `whitelist`)", where, kv.key)
+			}
+			if isNull(kv.val) {
+				return nil, nil, where + "." + kv.key + ": is null — declare a value or remove it"
+			}
+			if kv.key == "optimistic" {
+				if kv.val.Kind != yaml.ScalarNode {
+					return nil, nil, where + ".optimistic: must be one of `off`, `whitelist`, `on`"
+				}
+				s.Optimistic = kv.val.Value
+				if s.Optimistic != "off" && s.Optimistic != "whitelist" && s.Optimistic != "on" {
+					return nil, nil, where + ".optimistic: must be one of `off`, `whitelist`, `on`"
+				}
+				continue
+			}
+			if kv.val.Kind != yaml.SequenceNode {
+				return nil, nil, where + ".whitelist: must be a list of work-item slugs (non-empty strings)"
+			}
+			seen := map[string]bool{}
+			for i, item := range kv.val.Content {
+				if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || item.Value == "" {
+					return nil, nil, where + ".whitelist: must be a list of work-item slugs (non-empty strings)"
+				}
+				if seen[item.Value] {
+					return nil, nil, fmt.Sprintf("%s.whitelist[%d]: repeats %q", where, i, item.Value)
+				}
+				seen[item.Value] = true
+				s.Whitelist = append(s.Whitelist, item.Value)
+			}
+		}
+		if s.Optimistic == "" {
+			s.Optimistic = "off"
+		}
+		out[project] = s
 	}
 	return out, unmapped, ""
 }

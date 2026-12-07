@@ -649,6 +649,10 @@ func New(cfg Config) (*Daemon, error) {
 				SpawnN:        in.SpawnN,
 				Spawner:       in.Spawner,
 				Compose:       in.Compose,
+				// the merge-gate env of the work item's project (polyforge#50):
+				// the live `merge:` section of the workspace yaml, read at
+				// every dispatch
+				MergeEnv: in.MergeEnv,
 				// polyforge#49: the occupancy serialization the dispatch-time
 				// candidate selection runs under — a first allocation takes the
 				// first candidate no other in-flight dispatch of this daemon

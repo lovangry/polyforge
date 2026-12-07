@@ -87,6 +87,11 @@ type StartConfig struct {
 	// (polyforge#33; `<harness>:<model>` each): the driver's only
 	// candidate source, called at every dispatch.
 	Compose func() (map[string][]string, error)
+	// MergeEnv answers the live merge-gate env of the work item's
+	// project (polyforge#50: the workspace yaml's `merge:` section, read
+	// at every dispatch; StepSpawnAdapter.MergeEnv), nil = none — the
+	// switch stays closed.
+	MergeEnv func() []string
 	// Allocation is the daemon's occupancy serialization the
 	// dispatch-time candidate selection runs under (polyforge#49;
 	// Config.Allocation). nil = nobody held.
@@ -143,7 +148,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Handle, error) {
 	}
 	adapter, err := NewStepSpawnAdapter(StepSpawnAdapter{
 		WI: wi, Spawner: cfg.Spawner, Link: cfg.Link, ClaudeConfigDir: cfg.ClaudeConfigDir,
-		Language: cfg.Language,
+		Language: cfg.Language, MergeEnv: cfg.MergeEnv,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("driver: adapter: %w", err)

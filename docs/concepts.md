@@ -561,7 +561,14 @@ rewind — and reads no content, and no agent merges by hand:
 The merge's pass ends the workflow: before handing off `done` the agent
 registers the landing record `merge.py --landing-out` wrote — `{state:
 landed, repos: [{repo, pr, head, light_verified_head, merge_commit,
-accepted?}], merge_commits}` — as a wrap attr (`pf step hub wrap-attrs
+mode?, post_merge?, accepted?}], merge_commits}` (`mode: optimistic` an
+optimistic landing — a project that opted in (the workspace yaml's
+`merge.<project>.optimistic`) and a change that intersects none of the
+default branch's new commits, squashed onto the moved baseline and
+light-verified at the merge commit inside the merge lock; `post_merge`
+that verification's outcome — passed, reverted, revert-failed or
+superseded, a red one having restored the baseline to the landing's
+predecessor and left a fix ticket the step files) — as a wrap attr (`pf step hub wrap-attrs
 integration @artifacts/merge/landing.json`; the step declares
 `wrap_attrs: [integration]`, so its `done` is refused until it did), and the
 daemon's wrapped close merges it into the work item's attrs: one `repos`
