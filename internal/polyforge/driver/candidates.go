@@ -21,6 +21,28 @@
 // blocked/resume, and an owner edit that appends a candidate lets the same
 // formula switch to it. Every other cause keeps the model. The rule reads
 // the death cause the driver itself assigned — never free text.
+//
+// The occupancy-aware FIRST allocation (polyforge#49): an ANCHORED step —
+// one whose persisted anchor the live list still carries — answers the
+// plain pointer above and never consults occupancy, so failover, the
+// chain-end cap, resumes and crash recoveries keep their candidate. A
+// step with NO anchor in the live list — a fresh step, a rewound reset
+// target, or an anchor a recomposed list dropped — is allocated the first
+// candidate no in-flight dispatch of this daemon holds (DispatchCandidate:
+// occupancy is the FULL candidate string — harness, provider and model
+// together, the same model on two providers is two candidates), a fully
+// held chain answering the list head: concurrent dispatches spread along
+// the candidate chain instead of stacking on it, degrading to sharing
+// (never an error, never a wait — the spread is a preference, never a
+// queue). The choice runs through the daemon's allocation serialization
+// (daemon/allocation.go: the read of what the others hold and the record
+// of what this dispatch takes are one atomic step, so two dispatches
+// composed in the same tick cannot both take the head), and its answer is
+// persisted as the step's anchor by the very step_start that follows —
+// so a crash-recovered dispatch re-derives the SAME candidate from
+// execution.json alone and never re-consults occupancy (the holds table is
+// dispatch-time state, never recovery state: a daemon restart starts it
+// empty, and only first allocations ever read it).
 package driver
 
 import (
@@ -150,13 +172,27 @@ func CandidatePointer(anchor string, attempts []capsule.Attempt, candidates []st
 }
 
 // DispatchCandidate answers the step's dispatch-time candidate under the
-// occupancy-aware first allocation (polyforge#49). A step with no anchor
-// in the live list — a fresh step, a rewound reset target, or an anchor the
-// recomposed list no longer carries — is allocated the first candidate of
-// the list the occupied predicate does not hold; with every candidate held
-// it answers the list head (never an error, never a wait). An anchored step
-// answers the plain pointer (see CandidatePointer) — occupancy never moves
-// an anchored step.
+// occupancy-aware first allocation (polyforge#49; see the file header). An
+// anchored step — the persisted anchor still carried by the live list —
+// answers the plain pointer (CandidatePointer: anchor + pending, chain-end
+// capped) and NEVER consults occupancy, so failover, resumes and crash
+// recoveries keep their candidate. A step with no anchor in the list — a
+// fresh step, a rewound reset target, or an anchor a recomposed list
+// dropped — is allocated the first candidate of the list occupied does
+// not hold; a fully held chain answers the list head: never an error,
+// never a wait (the spread degrades to sharing). A nil occupied is nobody
+// held. An empty list answers "" (no chain in effect).
 func DispatchCandidate(anchor string, attempts []capsule.Attempt, candidates []string, occupied func(string) bool) string {
-	return "" // signature ahead of its red test (zero value)
+	if len(candidates) == 0 {
+		return ""
+	}
+	if anchor != "" && slices.Contains(candidates, anchor) {
+		return candidates[CandidatePointer(anchor, attempts, candidates)]
+	}
+	for _, cand := range candidates {
+		if occupied == nil || !occupied(cand) {
+			return cand
+		}
+	}
+	return candidates[0]
 }
