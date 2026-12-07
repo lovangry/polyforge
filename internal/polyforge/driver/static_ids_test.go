@@ -45,6 +45,7 @@ var coincidences = map[string]string{
 	"cli/verbs_workflow.go:release":    "the release tree's directory",
 	"cli/verbs_step.go:evidence":       "the `pf step handoff --evidence` flag and its wire key",
 	"workspace/workspace.go:integrate": "the removed .polyforge.yaml top-level section integrate:, refused with its rewrite hint",
+	"workspace/workspace.go:merge":     "the .polyforge.yaml top-level section merge:, the merge gate's optimistic landing switch",
 }
 
 // shippedIDs answers every shipped lane's name and step ids.
