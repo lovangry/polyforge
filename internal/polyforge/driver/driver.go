@@ -1341,19 +1341,36 @@ func (d *Driver) effectiveCandidates(stepID string) []string {
 }
 
 // modelForLocked resolves the step's effective candidate for the NEXT
-// dispatch (the candidate at the recomputed pointer over the dispatch's
-// live list; "" when no candidate list is in effect).
+// dispatch ("" when no candidate list is in effect). An anchored step
+// answers the plain pointer (CandidatePointer: anchor + pending over the
+// dispatch's live list); a first allocation — no anchor in the live list
+// (a fresh step, a rewound reset target, an anchor the recomposed list
+// dropped) — runs DispatchCandidate THROUGH the daemon's Allocation seam
+// (polyforge#49), so the read of what the other in-flight dispatches hold
+// and the record of what this one takes are one atomic step on the daemon
+// side; a nil seam is nobody held. The answer is what prepareDispatch
+// spawns and the following step_start persists as the anchor (so a crash
+// recovery re-derives it from execution.json alone).
 func (d *Driver) modelForLocked(stepID string) string {
 	list := d.effectiveCandidates(stepID)
 	if len(list) == 0 {
 		return ""
 	}
 	st := d.exec.Steps[stepID]
-	if st == nil {
-		return list[0]
+	var anchor string
+	var attempts []capsule.Attempt
+	if st != nil {
+		// no streak era is read here: the owner's continue starts the
+		// death streaks afresh (streakEra) but keeps an advance a chain-end
+		// or no-chain death still owes — the "edit the list, then pf
+		// resume" switch
+		anchor, attempts = st.Candidate, st.Attempts
 	}
-	// no streak era: the owner's continue starts the death streaks afresh
-	// (streakEra) but keeps an advance a chain-end or no-chain death still
-	// owes — the "edit the list, then pf resume" switch
-	return list[CandidatePointer(st.Candidate, st.Attempts, list)]
+	pick := func(occupied func(string) bool) string {
+		return DispatchCandidate(anchor, attempts, list, occupied)
+	}
+	if d.cfg.Allocation == nil {
+		return pick(func(string) bool { return false })
+	}
+	return d.cfg.Allocation(pick)
 }
