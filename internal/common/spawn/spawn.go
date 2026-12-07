@@ -46,7 +46,15 @@ type Params struct {
 	// daemon's global window applies. A declared window is also what the
 	// claude adapter sizes the Bash tool's default timeout to (the max).
 	ToolWindow time.Duration
-	Journal    func(pid int, startedAt string) error
+	// Env carries daemon-owned extra KEY=VALUE entries onto the step
+	// process's environment, after the step env (stepenv.go): the
+	// dispatch-time merge-gate env of the work item's project
+	// (PF_MERGE_OPTIMISTIC / PF_MERGE_OPTIMISTIC_WHITELIST, polyforge#50)
+	// rides here. The sanitize point still strips any inherited copy of
+	// the same names, so a value never leaks in from the daemon's own
+	// environment. nil = none.
+	Env     []string
+	Journal func(pid int, startedAt string) error
 	// OnRecord, when set, receives every raw stdout record line the
 	// process emits (the harness translator's input). It runs on the
 	// stdout reader: it must be cheap and must never block.
@@ -145,4 +153,16 @@ const (
 	EnvLaneDir   = "PF_LANE_DIR"
 	EnvSharedDir = "PF_SHARED_DIR"
 	EnvPython    = "PF_PYTHON"
+)
+
+// The merge gate's optimistic landing switch (polyforge#50): the live
+// `merge:` section of the workspace yaml, read by the daemon at every
+// dispatch and injected onto the step env (merge.<project>.optimistic's
+// mode, and the comma-separated work-item slug list the `whitelist`
+// mode lands for). The merge step's own scripts read them and answer the
+// gating (off | whitelist | on; the whitelist name rides only when the
+// list holds entries).
+const (
+	EnvMergeOptimistic = "PF_MERGE_OPTIMISTIC"
+	EnvMergeWhitelist  = "PF_MERGE_OPTIMISTIC_WHITELIST"
 )

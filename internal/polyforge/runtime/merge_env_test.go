@@ -14,13 +14,11 @@ package runtime
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/silgrid/polyforge/internal/common/protocol"
 	"github.com/silgrid/polyforge/internal/common/spawn"
-	"github.com/silgrid/polyforge/internal/polyforge/supervise"
 )
 
 // Params.Env rides both harness children exactly once each, and an
@@ -110,37 +108,27 @@ func TestMergeEnvFor(t *testing.T) {
 // to the AgentStarter, live per derivation: the claimed job's dispatches
 // read the workspace yaml's `merge:` section at dispatch time.
 func TestMergeEnvRidesTheEngineStart(t *testing.T) {
-	setGitIdentity(t)
-	wfDir := laneBundle(t, w079Lane)
-	hub := newFakeHub()
-	ws := filepath.Join(t.TempDir(), "ws")
+	sp := &scriptedSpawner{}
+	r, toOB, _ := newTestRuntime(t, newFakeHub(), sp)
+	ws, err := r.plan().WorkspaceFor("proj")
+	if err != nil {
+		t.Fatalf("the test rig maps project proj: %v", err)
+	}
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sp := &scriptedSpawner{}
-	inner := scriptedEngineStarter(sp)
-	var mergeEnv func() []string
-	cfg := Config{
-		MachineID:     "m-test",
-		Mapping:       mappingFor(ws, "proj"),
-		DataDir:       filepath.Join(t.TempDir(), "data"),
-		MaxRecoveries: 2,
-		AgentStarter: func(ctx context.Context, in AgentStartInput) (AgentHandle, error) {
-			mergeEnv = in.MergeEnv
-			return inner(ctx, in)
-		},
-	}
-	toOB := supervise.NewQueue[protocol.RTMsg]()
-	fromOB := supervise.NewQueue[protocol.OBMsg]()
-	r := New(cfg, hub, sp, toOB, fromOB)
-	hub.capsuleRepoBase = filepath.Join(r.cfg.DataDir, "capsule-remotes")
-	r.cfg.GitRemoteBase = hub.capsuleRepoBase
-	r.cfg.WorkflowsDir = wfDir
-
-	writeWorkspaceYaml(t, ws, "steps:\n  proj:\n    fix: { models: [pi:w50/code-a] }\n"+
+	writeWorkspaceYaml(t, ws, "steps:\n  proj:\n    fix: { models: [pi:a/one] }\n"+
 		"merge:\n  proj:\n    optimistic: whitelist\n    whitelist: [cpm-for-legal#805]\n")
-	if err := r.Start(context.Background(), "wi_w050mrgenv", StartOpts{}); err != nil {
-		t.Fatalf("Start: %v", err)
+	j := seedJob(r, "wi_w050mrgenv")
+	var mergeEnv func() []string
+	r.cfg.AgentStarter = func(ctx context.Context, in AgentStartInput) (AgentHandle, error) {
+		mergeEnv = in.MergeEnv
+		return &recordingHandle{}, nil
+	}
+
+	r.handleOB(context.Background(), recoveryMsg(j, protocol.RecoverDeath))
+	if msg := recvRT(t, toOB); msg.Kind != protocol.RTRecovered {
+		t.Fatalf("driver recovery must relaunch, got %+v", msg)
 	}
 	if mergeEnv == nil {
 		t.Fatal("the engine start must carry the job's merge-gate env source")
@@ -150,8 +138,5 @@ func TestMergeEnvRidesTheEngineStart(t *testing.T) {
 		spawn.EnvMergeWhitelist + "=cpm-for-legal#805",
 	}) {
 		t.Fatalf("merge env %v, want the declared mode and whitelist", got)
-	}
-	if err := r.Stop(context.Background(), "wi_w050mrgenv", protocol.FinishWrapped); err != nil {
-		t.Fatalf("Stop: %v", err)
 	}
 }

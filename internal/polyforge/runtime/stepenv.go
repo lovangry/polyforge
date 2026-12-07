@@ -104,7 +104,9 @@ func JoinPath(paths ...string) string {
 // names its lane), the round the derivation belongs to (spawn.EnvRound; 0
 // = not stated) and the dispatch identity `pf ask` records its question
 // under (spawn.EnvStep / spawn.EnvSpawn; a derivation that names no step
-// states neither).
+// states neither), and the daemon-owned extra entries the dispatch
+// pinned (Params.Env: the merge gate's optimistic landing switch,
+// polyforge#50).
 func stepEnvAdditions(cfg *Config, p SpawnParams, harnessBin string) []string {
 	var out []string
 	if cfg.StepEnv != nil {
@@ -126,7 +128,7 @@ func stepEnvAdditions(cfg *Config, p SpawnParams, harnessBin string) []string {
 	if p.StepID != "" && p.SpawnN > 0 {
 		out = append(out, spawn.EnvStep+"="+p.StepID, spawn.EnvSpawn+"="+strconv.Itoa(p.SpawnN))
 	}
-	return out
+	return append(out, p.Env...)
 }
 
 // stepToolWindow answers the supervision tool window a derivation runs

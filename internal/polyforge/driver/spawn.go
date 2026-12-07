@@ -81,6 +81,12 @@ type StepSpawnAdapter struct {
 	// at dispatch time; nil = the default. A new
 	// conversation takes it; a resumed one keeps its own (SpawnStep).
 	Language func() string
+	// MergeEnv answers the live merge-gate env of the work item's project
+	// at dispatch time (polyforge#50): the KEY=VALUE entries the step
+	// env carries (PF_MERGE_OPTIMISTIC / PF_MERGE_OPTIMISTIC_WHITELIST,
+	// the workspace yaml's live `merge:` section). Read at every
+	// dispatch; nil = none — the switch stays closed.
+	MergeEnv func() []string
 }
 
 // NewStepSpawnAdapter validates the configuration, resolves the bundle
@@ -276,6 +282,15 @@ func (a *StepSpawnAdapter) liveLanguage() string {
 	return dispatchLanguage(a.Language())
 }
 
+// mergeEnv answers the dispatch's merge-gate env entries (nil without a
+// source: the switch stays closed).
+func (a *StepSpawnAdapter) mergeEnv() []string {
+	if a.MergeEnv == nil {
+		return nil
+	}
+	return a.MergeEnv()
+}
+
 // dispatchLanguage normalizes a recorded or live language: anything
 // outside the vocabulary (a journal line that predates)
 // reads as the default.
@@ -352,6 +367,7 @@ func (a *StepSpawnAdapter) launch(ctx context.Context, sp StepSpawn, parts promp
 		Round:          sp.Round,
 		StepID:         sp.StepID,
 		ToolWindow:     sp.ToolWindow,
+		Env:            a.mergeEnv(),
 	}
 	var taps []func(string)
 	if translator != nil {

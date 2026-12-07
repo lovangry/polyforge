@@ -277,6 +277,13 @@ type AgentStartInput struct {
 	// governs the next dispatch (the manual `pf submit --models` list stays
 	// frozen). Every candidate is `<harness>:<model>` (polyforge#175).
 	Compose func() (map[string][]string, error)
+	// MergeEnv answers the dispatch-time merge-gate env of the work
+	// item's project (polyforge#50): the live `merge:` section of the
+	// workspace yaml as KEY=VALUE entries the step env carries
+	// (PF_MERGE_OPTIMISTIC / PF_MERGE_OPTIMISTIC_WHITELIST). Read at every
+	// dispatch, so a yaml edit governs the next dispatch; nil = no source
+	// (tests) — the switch stays closed.
+	MergeEnv func() []string
 	// InterruptedCause is the recovery lane's cause string when THIS
 	// derivation is a recovery re-derivation ("" on a fresh claim): the
 	// driver archives the interrupted dispatch's infra attempt from it.
