@@ -16,6 +16,10 @@
 //	  <project-name>:                    # one entry per project of this workspace
 //	    <tier>: { models: [...] }        # the list of a step's model_tier
 //	                                     # (cheap, mid, ...) in every bundle
+//	merge:                               # optional section (polyforge#50)
+//	  <project-name>:                    # one entry per project of this workspace
+//	    optimistic: off|whitelist|on    # the merge gate's optimistic landing
+//	    whitelist: [<slug>…]             # the slugs the `whitelist` mode lands
 //
 // The summarize lane and the memory policy are no part of this file: they
 // are cli.toml's [summarize] table and [memory_policy."<path>".<entry>]
@@ -462,10 +466,15 @@ func mergeSection(n *yaml.Node, projects []string) (map[string]MergeSettings, []
 			if kv.val.Kind != yaml.SequenceNode {
 				return nil, nil, where + ".whitelist: must be a list of work-item slugs (non-empty strings)"
 			}
-			for _, item := range kv.val.Content {
-				if item.Kind != yaml.ScalarNode || item.Value == "" {
+			seen := map[string]bool{}
+			for i, item := range kv.val.Content {
+				if item.Kind != yaml.ScalarNode || item.Tag != "!!str" || item.Value == "" {
 					return nil, nil, where + ".whitelist: must be a list of work-item slugs (non-empty strings)"
 				}
+				if seen[item.Value] {
+					return nil, nil, fmt.Sprintf("%s.whitelist[%d]: repeats %q", where, i, item.Value)
+				}
+				seen[item.Value] = true
 				s.Whitelist = append(s.Whitelist, item.Value)
 			}
 		}
