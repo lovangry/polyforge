@@ -283,10 +283,12 @@ func (a *StepSpawnAdapter) liveLanguage() string {
 }
 
 // mergeEnv answers the dispatch's merge-gate env entries (nil without a
-// source: the switch stays closed). Revert-dance scaffold (r1#1): the
-// launch wiring above does not read it yet.
+// source: the switch stays closed).
 func (a *StepSpawnAdapter) mergeEnv() []string {
-	return nil
+	if a.MergeEnv == nil {
+		return nil
+	}
+	return a.MergeEnv()
 }
 
 // dispatchLanguage normalizes a recorded or live language: anything
@@ -365,8 +367,7 @@ func (a *StepSpawnAdapter) launch(ctx context.Context, sp StepSpawn, parts promp
 		Round:          sp.Round,
 		StepID:         sp.StepID,
 		ToolWindow:     sp.ToolWindow,
-		// revert-dance scaffold (r1#1): the adapter's merge-gate source is
-		// not carried onto Params yet — the zero value.
+		Env:            a.mergeEnv(),
 	}
 	var taps []func(string)
 	if translator != nil {

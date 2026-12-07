@@ -26,6 +26,7 @@ import (
 	"github.com/silgrid/polyforge/internal/common/api"
 	"github.com/silgrid/polyforge/internal/common/capsule"
 	"github.com/silgrid/polyforge/internal/common/protocol"
+	"github.com/silgrid/polyforge/internal/common/spawn"
 	"github.com/silgrid/polyforge/internal/common/workflow"
 	"github.com/silgrid/polyforge/internal/polyforge/gitops"
 	"github.com/silgrid/polyforge/internal/polyforge/workspace"
@@ -380,10 +381,18 @@ func (r *Runtime) composeFor(capsuleDir, project, bundle string, manual []string
 // composition reads the same file and refuses the dispatch
 // (DAEMON-414), so the env never runs ahead of it.
 func (r *Runtime) mergeEnvFor(project string) func() []string {
-	// revert-dance scaffold (r1#1): the live read is not wired yet — the
-	// zero-value source answers no entry, so the red falls on the
-	// assertions (mergeEnvFor has no zero-value body to compile on).
-	return func() []string { return nil }
+	return func() []string {
+		wcfg, err := r.dispatchWorkspace(project)
+		if err != nil {
+			return nil
+		}
+		mode, whitelist := wcfg.OptimisticMerge(project)
+		out := []string{spawn.EnvMergeOptimistic + "=" + mode}
+		if len(whitelist) > 0 {
+			out = append(out, spawn.EnvMergeWhitelist+"="+strings.Join(whitelist, ","))
+		}
+		return out
+	}
 }
 
 // dispatchWorkspace is the dispatch-time read of project's workspace

@@ -128,9 +128,7 @@ func stepEnvAdditions(cfg *Config, p SpawnParams, harnessBin string) []string {
 	if p.StepID != "" && p.SpawnN > 0 {
 		out = append(out, spawn.EnvStep+"="+p.StepID, spawn.EnvSpawn+"="+strconv.Itoa(p.SpawnN))
 	}
-	// revert-dance scaffold (r1#1): the daemon-owned extra entries are
-	// not carried yet — the zero value.
-	return out
+	return append(out, p.Env...)
 }
 
 // stepToolWindow answers the supervision tool window a derivation runs
