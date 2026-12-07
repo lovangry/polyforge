@@ -75,6 +75,16 @@ func TestMergeOptimistic(t *testing.T) {
 			errPart: "merge.p.whitelist: must be a list of work-item slugs (non-empty strings)",
 		},
 		{
+			name:    "whitelist 有非字符串项",
+			body:    "merge:\n  p:\n    optimistic: whitelist\n    whitelist: [\"cpm-for-legal#805\", 42]\n" + ok,
+			errPart: "merge.p.whitelist: must be a list of work-item slugs (non-empty strings)",
+		},
+		{
+			name:    "whitelist 重复 slug",
+			body:    "merge:\n  p:\n    optimistic: whitelist\n    whitelist: [\"cpm-for-legal#805\", \"cpm-for-legal#805\"]\n" + ok,
+			errPart: `merge.p.whitelist[1]: repeats "cpm-for-legal#805"`,
+		},
+		{
 			name:    "项目条目带未知键",
 			body:    "merge:\n  p:\n    colour: red\n" + ok,
 			errPart: "merge.p.colour: not allowed (a project entry's keys are `optimistic` and `whitelist`)",
