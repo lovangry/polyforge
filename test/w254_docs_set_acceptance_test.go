@@ -453,13 +453,14 @@ func TestW254QuickstartsMovedIntact(t *testing.T) {
 // - the v0.2.1 section appended with the skills teaching the commit-message language (build.md's commit paragraph and Never list, publish.md's PR-title rule; a contract test registered in the contract-scan alternation pins it)
 // - the v0.2.1 section appended with a project repository pinned to a development branch (name=url#branch at registration: clone --branch, sync, verification, publish and merge all target the pin, recorded in capsule.json's repo_branches; a missing pinned branch fails the claim, an unpinned repo byte-identical to before)
 // - the v0.2.1 section appended with the capsule's message language following the work item's goal (the PR title Simplified Chinese by default, the goal read from runtime-state/work-item.json by commitmsg.goal_language, commitlang.py and its repository-history reading retired; the conventional prefix and the repo's commit-msg validation stay the judge)
+// - the v0.2.1 section appended with dispatch allocations spreading along the candidate chain (a step with no anchor in the live list takes the first candidate no other in-flight dispatch of the same daemon holds, occupancy the full candidate string, a fully held chain answering the head; an anchored step never consults occupancy and the choice is persisted as the anchor at step_start, so crash recovery derives it from execution.json alone)
 // upgrade-sections:end
 // The file is only routed to, from the install ops page and the README
 // landing page.
 func TestW254UpgradeByteIdentical(t *testing.T) {
 	raw := []byte(w254Read(t, "docs/upgrade.md"))
 	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != "c6686bf901a93f341e9811b4df277811345b90d9a02c8f5ffc865a8bec9f2335" {
+	if got := hex.EncodeToString(sum[:]); got != "cf74c7f8134276f32a7292620b2458d7ffbceef1b05cd0bab44e62f1388d7bc9" {
 		t.Fatalf("docs/upgrade.md must stay byte-identical (only routed to, never rewritten): sha256 %s != the pinned pre-move sha256", got)
 	}
 	// the list beside the pin: one whole `// - ` line per appended section

@@ -632,7 +632,18 @@ the capsule's lane snapshot (the lane the claim pinned: an edit of a lane
 never reaches a work item in flight);
 an in-flight dispatch is never killed, and the step's current model is
 located by identity in the new list (a model the edit removed falls back to
-the new list head). A file that cannot be read or validated at a dispatch
+the new list head). A step's FIRST allocation — no anchor in the live list
+yet: a fresh step, a rewound reset target, an anchor an edit removed — takes
+the first candidate of the list no other in-flight dispatch of the same
+daemon holds, and a fully held chain answers the list head: concurrent
+dispatches of one machine spread along the candidate chain instead of
+stacking on the head, never queueing, blocking or failing. The occupancy
+unit is the full candidate string (the same model on two providers is two
+candidates), the holds table lives only in the daemon's memory (a restart
+starts it empty), and a step with an anchor keeps it regardless of
+occupancy — the choice is persisted as the step's anchor at its
+`step_start`, so a crash recovery re-derives the same candidate from the
+checkpoint alone. A file that cannot be read or validated at a dispatch
 blocks the work item with the DAEMON-414 error; fix the file and `pf resume`
 continues from the checkpoint. A manual `pf submit --models` list stays
 frozen for the work item. A switch decided by a death is announced by
