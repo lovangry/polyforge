@@ -163,7 +163,7 @@ class DedupTest(unittest.TestCase):
             root = self.sub_root("none")
             fx, eng = counted_fixture(root)
             units = units_file(root, [unit("u1", ARGV)])
-            r = self.run_case(fx, eng, units)
+            r = self.run_case(fx, eng, units, count=os.path.join(root, "counted"))
             self.assertEqual(r.exit, 0, r.result.get("summary"))
             self.assertEqual(r.check("app:unit-run:u1")["status"], "pass")
             self.assertEqual(executions(os.path.join(root, "counted")), 1)
