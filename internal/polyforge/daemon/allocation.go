@@ -40,6 +40,41 @@ func newCandidateAllocations() *candidateAllocations {
 // hold — a sealed, purged or crashed work item occupies nothing. A nil
 // live counts everything live.
 func (a *candidateAllocations) allocate(wi string, live func(string) bool, pick func(occupied func(string) bool) string) string {
-	// zero value ahead of the red test: nobody held, nothing recorded
-	return pick(func(string) bool { return false })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// a work item whose job left the runtime releases its hold: a
+	// sealed, purged or crashed work item occupies nothing (a nil live
+	// counts everything live)
+	for w := range a.held {
+		if live != nil && !live(w) {
+			delete(a.held, w)
+		}
+	}
+	chosen := pick(func(c string) bool {
+		for w, cand := range a.held {
+			if w != wi && cand == c {
+				return true
+			}
+		}
+		return false
+	})
+	if chosen != "" {
+		a.held[wi] = chosen
+	}
+	return chosen
+}
+
+// driverAllocation binds the table to one work item's driver
+// (driver.StartConfig.Allocation): the candidate pick a dispatch runs
+// through the table's lock, its occupied predicate the candidates the
+// daemon's OTHER live jobs hold — a job gone from the runtime (Info
+// answers false) releases its hold at the next pick. Read at call time,
+// like every daemon binding the starter closure carries.
+func (d *Daemon) driverAllocation(wi string) func(pick func(occupied func(string) bool) string) string {
+	return func(pick func(occupied func(string) bool) string) string {
+		return d.allocs.allocate(wi, func(w string) bool {
+			_, ok := d.rt.Info(w)
+			return ok
+		}, pick)
+	}
 }

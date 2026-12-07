@@ -322,6 +322,11 @@ type Daemon struct {
 
 	rt  *runtime.Runtime
 	obs *observe.Observe
+	// allocs is the occupancy table of the occupancy-aware first
+	// allocation (polyforge#49, allocation.go): which candidate each
+	// live work item's dispatch holds — in-memory dispatch-time state,
+	// never persisted, never recovery state.
+	allocs *candidateAllocations
 	// modelHealth is the durable model-health tracker: the
 	// read-side consumer of the events stream, the writer of
 	// <DataDir>/model-health.json and the source of GET /models + the
@@ -644,8 +649,13 @@ func New(cfg Config) (*Daemon, error) {
 				SpawnN:        in.SpawnN,
 				Spawner:       in.Spawner,
 				Compose:       in.Compose,
-				Interrupted:   interruptedFromCause(in.InterruptedCause),
-				StepEnded:     in.StepEnded,
+				// polyforge#49: the occupancy serialization the dispatch-time
+				// candidate selection runs under — a first allocation takes the
+				// first candidate no other in-flight dispatch of this daemon
+				// holds (an anchored step never consults it)
+				Allocation:  d.driverAllocation(in.WI),
+				Interrupted: interruptedFromCause(in.InterruptedCause),
+				StepEnded:   in.StepEnded,
 				// polyforge#171: the resume decision for claude dispatches
 				// locates the native session under the claude-config dir
 				// the spawner hard-set (never the daemon's process env).
@@ -715,6 +725,7 @@ func New(cfg Config) (*Daemon, error) {
 		ready:    make(chan struct{}),
 		sup:      supervise.NewRegistry(),
 		merges:   newMergeLocks(),
+		allocs:   newCandidateAllocations(),
 		verifyQ:  cfg.SharedAdmission,
 		// the Cell's own command_path (a reload moves it)
 		commandPath: cfg.StartupFile.Daemon.CommandPath,
