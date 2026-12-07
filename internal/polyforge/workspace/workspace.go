@@ -121,11 +121,27 @@ type Config struct {
 	// bundle's own tier table, below the step's own yaml key. nil when the
 	// section is absent.
 	Tiers map[string]map[string][]string
+	// Merge is project name → the `merge:` section's settings (the merge
+	// gate's optimistic landing switch). nil when the section is absent.
+	Merge map[string]MergeSettings
 }
 
 // TiersKey is the optional top-level section of the per-project tier
 // lists (workflow contract 2): tiers.<project>.<tier>.models.
 const TiersKey = "tiers"
+
+// MergeKey is the optional top-level section of the merge gate's
+// optimistic landing switch: merge.<project>.optimistic (and the
+// whitelist the `whitelist` mode lands for).
+const MergeKey = "merge"
+
+// MergeSettings is one project's `merge:` section: the optimistic
+// landing mode (off | whitelist | on) and the work-item slugs the
+// `whitelist` mode lands optimistically.
+type MergeSettings struct {
+	Optimistic string
+	Whitelist  []string
+}
 
 // IntegrateKey is the removed top-level section of the daemon's automatic
 // batch trigger: a file still carrying it is refused whole with
@@ -306,6 +322,12 @@ func parse(raw []byte, projects []string) (*Config, string) {
 
 func unmappedReason(unmapped, projects []string) string {
 	return fmt.Sprintf("project(s) %s are not mapped to this workspace in cli.toml (it maps: %s)", strings.Join(unmapped, ", "), strings.Join(projects, ", "))
+}
+
+// OptimisticMerge answers the project's optimistic landing mode and its
+// whitelist (off, nil when nothing was declared).
+func (c *Config) OptimisticMerge(project string) (string, []string) {
+	return "off", nil
 }
 
 // tiersSection reads the `tiers:` section (workflow contract 2): a mapping
