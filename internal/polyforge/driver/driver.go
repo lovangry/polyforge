@@ -85,6 +85,15 @@ type Config struct {
 	// candidate's dispatch runs on (a malformed one blocks like a compose
 	// failure).
 	Compose func() (map[string][]string, error)
+	// Allocation runs the dispatch-time candidate selection under the
+	// daemon's occupancy serialization (polyforge#49): pick answers the
+	// pure selection (DispatchCandidate) over the step's live list given
+	// the predicate of the candidates OTHER in-flight dispatches of this
+	// daemon hold, and the seam records its answer as this work item's own
+	// hold. Called at every dispatch that has a candidate list in effect,
+	// under the driver's mutex. nil = nobody held (tests, a daemon without
+	// the table).
+	Allocation func(pick func(occupied func(string) bool) string) string
 	// Interrupted, when set, archives ONE infra_failure attempt on the
 	// current in_progress step before the loop re-dispatches (the
 	// recovery path's write, performed by the single
