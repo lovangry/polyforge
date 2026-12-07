@@ -95,6 +95,12 @@ class DedupTest(unittest.TestCase):
         extra = ["--analysis", analysis] if analysis else []
         return run_verify(fx.capsule, eng, "--unit-runs", units, *extra, env={"COUNT_FILE": count or self.count})
 
+    def sub_root(self, name: str) -> str:
+        """A fresh subdirectory of the test's root (subtests need one each)."""
+        path = os.path.join(self.root, name)
+        os.makedirs(path, exist_ok=True)
+        return path
+
     def test_identical_argv_runs_once_and_is_recorded_as_dedup(self) -> None:
         """Two unit runs with the same argv and an analysis entry with it
         too: the run executes once, the others reuse its conclusion with
@@ -154,38 +160,40 @@ class DedupTest(unittest.TestCase):
         unit beside one supplement with a different argv both run; the
         same argv in two repos runs once in each (repos share no runs)."""
         with self.subTest("no analysis, single unit"):
-            fx, eng = counted_fixture(self.root + "/none")
-            units = units_file(self.root + "/none", [unit("u1", ARGV)])
+            root = self.sub_root("none")
+            fx, eng = counted_fixture(root)
+            units = units_file(root, [unit("u1", ARGV)])
             r = self.run_case(fx, eng, units)
             self.assertEqual(r.exit, 0, r.result.get("summary"))
             self.assertEqual(r.check("app:unit-run:u1")["status"], "pass")
-            self.assertEqual(executions(os.path.join(self.root, "none", "counted")), 1)
+            self.assertEqual(executions(os.path.join(root, "counted")), 1)
         with self.subTest("single unit beside a different supplement"):
-            fx, eng = counted_fixture(self.root + "/beside")
-            units = units_file(self.root + "/beside", [unit("u1", ARGV)])
+            root = self.sub_root("beside")
+            fx, eng = counted_fixture(root)
+            units = units_file(root, [unit("u1", ARGV)])
             path = analysis_file(fx, {"tests": [a_entry("a1", ["bash", "-c", 'printf y >>"$COUNT_FILE"; echo UNIT-PASS'])]})
-            r = self.run_case(fx, eng, units, path, count=os.path.join(self.root, "beside", "counted"))
+            r = self.run_case(fx, eng, units, path, count=os.path.join(root, "counted"))
             self.assertEqual(r.exit, 0, r.result.get("summary"))
             for name in ("app:unit-run:u1", "app:analysis:a1"):
                 c = r.check(name)
                 self.assertEqual(c["status"], "pass", c)
                 self.assertNotIn("dedup_of", c)
-            self.assertEqual(executions(os.path.join(self.root, "beside", "counted")), 2)
+            self.assertEqual(executions(os.path.join(root, "counted")), 2)
         with self.subTest("two repos with the same argv"):
-            sub = self.root + "/multi"
-            fx = Fixture(sub, {"app": {"tests/test_a.py": "def test_ok():\n"},
+            root = self.sub_root("multi")
+            fx = Fixture(root, {"app": {"tests/test_a.py": "def test_ok():\n"},
                                "web": {"tests/test_a.py": "def test_ok():\n"}})
             fx.commit_in_repo("app", {"lib/x.py": "x = 2\n"}, "feature")
             fx.commit_in_repo("web", {"lib/y.py": "y = 3\n"}, "feature")
-            eng = fake_engine(sub, {
+            eng = fake_engine(root, {
                 "app": report("scoped", cmd_of("gate", "fast", "echo plan-ok")),
                 "web": report("scoped", cmd_of("gate", "fast", "echo plan-ok")),
             })
-            units = units_file(sub, [unit("u1", ARGV), unit("w1", ARGV, repo="web")])
+            units = units_file(root, [unit("u1", ARGV), unit("w1", ARGV, repo="web")])
             path = analysis_file(fx, {"tests": [a_entry("a1", ARGV), a_entry("b1", ARGV, repo="web")]})
-            r = self.run_case(fx, eng, units, path, count=os.path.join(sub, "counted"))
+            r = self.run_case(fx, eng, units, path, count=os.path.join(root, "counted"))
             self.assertEqual(r.exit, 0, r.result.get("summary"))
-            self.assertEqual(executions(os.path.join(sub, "counted")), 2, "once per repo, never across")
+            self.assertEqual(executions(os.path.join(root, "counted")), 2, "once per repo, never across")
             self.assertEqual(r.check("app:analysis:a1").get("dedup_of"), "app:unit-run:u1")
             self.assertEqual(r.check("web:analysis:b1").get("dedup_of"), "web:unit-run:w1")
             self.assertNotIn("dedup_of", r.check("web:unit-run:w1"))
