@@ -27,7 +27,10 @@ pf override <id> --step <step-id> --unskip               # clear the overlay's o
 `PF_USER_ID`); `--json` prints the daemon's raw answer. Candidates are
 `<harness>:<model>[:<effort>]` with harness `pi` or `claude` — the same
 shape as `pf submit --models`. Precedence: **the overlay > `pf submit --models` > workspace yaml step/tier > bundle > yaml default > bundle defaults**; the overlay is read at every dispatch, so the next dispatch of
-that step takes its first candidate and a model-class failure rotates
+that step takes its first candidate — an anchor the new list drops
+falls to the occupancy-aware first allocation: the first candidate no
+other in-flight dispatch of the same daemon holds, the head when all
+are held — and a model-class failure rotates
 along it. The overlay holds for the whole ticket (a rewind's re-dispatch
 included) until cleared.
 

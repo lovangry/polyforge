@@ -87,6 +87,10 @@ type StartConfig struct {
 	// (polyforge#33; `<harness>:<model>` each): the driver's only
 	// candidate source, called at every dispatch.
 	Compose func() (map[string][]string, error)
+	// Allocation is the daemon's occupancy serialization the
+	// dispatch-time candidate selection runs under (polyforge#49;
+	// Config.Allocation). nil = nobody held.
+	Allocation func(pick func(occupied func(string) bool) string) string
 	// Interrupted archives the dispatch the previous derivation left
 	// without a result (nil on a fresh claim or a deliberate stop).
 	Interrupted *InterruptedDispatch
@@ -167,6 +171,7 @@ func Start(ctx context.Context, cfg StartConfig) (*Handle, error) {
 		Limits:      cfg.Limits,
 		LimitsFunc:  cfg.LimitsFunc,
 		Compose:     cfg.Compose,
+		Allocation:  cfg.Allocation,
 		Interrupted: cfg.Interrupted,
 		StepEnded:   cfg.StepEnded,
 		Admission:   cfg.Admission,
