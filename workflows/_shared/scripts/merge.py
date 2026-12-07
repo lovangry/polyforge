@@ -76,12 +76,16 @@ The result's details::
 ``--landing-out`` (the merge skill registers it with ``pf step hub
 wrap-attrs integration``) is written atomically on exit 0 — the landing
 record: ``{state: landed, repos: [{repo, pr, head, how, light_verified_head,
-merge_commit, mode, accepted}], merge_commits}``, per landed repo its name, PR and
+merge_commit, mode, post_merge, accepted}], merge_commits}``, per landed repo its name, PR and
 merge commit, the verified head as its light-verified head, and as its head
 the verified head (``how: squash``) or, for a merge made elsewhere
 (``merged_elsewhere``), the merge's branch side (else the verified head)
-with ``accepted: true`` — and ``mode: optimistic`` when this run landed on
-a moved baseline. It carries no waiver. On any other exit a stale
+with ``accepted: true`` — ``mode: optimistic`` when this run landed on a
+moved baseline, with ``post_merge`` the outcome of its light verification
+at the merge commit (passed | reverted | revert-failed | superseded:
+pfstep/postmerge reverts the baseline to the landing's predecessor and
+opens ``artifacts/merge/fix-ticket.md`` when it is red, the gate stays
+green). It carries no waiver. On any other exit a stale
 landing file is removed.
 
 Exit 0: every published PR and no-forge repo is landed with a merge commit. Exit 1: a
@@ -89,7 +93,8 @@ PR moved (its head is not the verified one), is closed or retargeted, was merged
 elsewhere off the verified head, or the forge refused the merge. Exit 2: not judged — an
 unreadable publish or verified file, a missing verified head, a no-forge
 entry with no title, a task repo
-missing, gh or git unreachable, the deadline — or the invocation unusable.
+missing, gh or git unreachable, the deadline, a post-merge verification the
+deadline interrupted or could not run — or the invocation unusable.
 """
 
 import os
@@ -104,8 +109,9 @@ import traceback  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from typing import Any, Dict, List, Mapping, Optional  # noqa: E402
 
-from pfstep import atomic, jsonout, runner  # noqa: E402
+from pfstep import atomic, jsonout, postmerge, runner  # noqa: E402
 from pfstep import repopin  # noqa: E402
+from pfstep.engine import default_engine  # noqa: E402
 from pfstep.invoke import Invocation, duration_flag, go_list  # noqa: E402
 from pfstep.gitmerge import gostr  # noqa: E402
 from pfstep.gitmerge.ctx import Ctx, GoError, background  # noqa: E402
@@ -167,6 +173,10 @@ class MergeRepo:
     # optimistic landing); "" for an ordinary one — a record without the
     # mark is today's landing, exactly
     mode: str = ""
+    # post_merge: the optimistic landing's post-merge light verification
+    # outcome (pfstep/postmerge: passed | reverted | revert-failed |
+    # superseded | interrupted); "" when there was nothing to verify
+    post_merge: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {"name": self.name, "pr_url": self.pr_url, "branch": self.branch, "head": self.head}
@@ -183,6 +193,8 @@ class MergeRepo:
             d["no_pr"] = True
         if self.mode:
             d["mode"] = self.mode
+        if self.post_merge:
+            d["post_merge"] = self.post_merge
         if self.why:
             d["why"] = self.why
         return d
@@ -320,6 +332,8 @@ def landing_of(d: Details) -> Dict[str, Any]:
             e["merge_commit"] = r.merge_commit
         if r.mode:
             e["mode"] = r.mode
+        if r.post_merge:
+            e["post_merge"] = r.post_merge
         if r.how == HOW_MERGED_ELSEWHERE:
             e["accepted"] = True
         repos.append(e)
@@ -339,7 +353,8 @@ def remove_stale(*paths: str) -> None:
 
 
 class Merge:
-    def __init__(self, inv: Invocation, g: Git, ctx: Ctx, optimistic: bool = False) -> None:
+    def __init__(self, inv: Invocation, g: Git, ctx: Ctx, optimistic: bool = False,
+                 capsule: str = "") -> None:
         self.inv = inv
         self.g = g
         self.ctx = ctx
@@ -347,6 +362,24 @@ class Merge:
         # PF_MERGE_OPTIMISTIC_WHITELIST, run()'s read): False keeps today's
         # behavior exactly
         self.optimistic = optimistic
+        # the capsule root the optimistic landing's pending post-merge
+        # entry is recorded under ("" = none: run()'s tests)
+        self.capsule = capsule
+
+    def _mark_pending(self, r: MergeRepo, merge_commit: str, revert_kind: str, source: str) -> None:
+        """The optimistic landing's pending post-merge entry, written the
+        moment the squash is on the baseline — the crash window between
+        the landing and its verification is held by the record. A record
+        that cannot be written never faults the landing: said aloud, the
+        post-merge verification is simply skipped."""
+        if not (self.capsule and r.mode == MODE_OPTIMISTIC and r.by_this_run and r.how == HOW_SQUASH):
+            return
+        try:
+            postmerge.mark_pending(self.capsule, r.name, merge_commit, r.base, r.head,
+                                   revert_kind, source)
+        except OSError as err:
+            self.inv.say("repos/%s: the post-merge record could not be written (%s): the landing will not be"
+                         " post-merge verified" % (r.name, err))
 
     def not_judged(self, why: str) -> int:
         """The run ends as not judged (exit 2), naming an interruption when
@@ -524,6 +557,8 @@ class Merge:
                     raise self._baseline_moved(r, err) from None
             r.merge_commit = merge_commit
             r.how, r.by_this_run = HOW_SQUASH, True
+            self._mark_pending(r, merge_commit, "push" if bare else "update-ref",
+                               "" if bare else source)
             delivery = "pushed to origin" if bare else "remote origin not pushed"
             self.inv.say("repos/%s: no forge — local %s advanced to %s; %s" %
                          (r.name, r.base, gostr.short(r.merge_commit), delivery))
@@ -640,6 +675,7 @@ class Merge:
                     else:
                         r.merge_commit, r.by_this_run, r.how = pr.merge_commit, True, HOW_SQUASH
                         self.inv.say("repos/%s: landed as %s (squash)" % (r.name, gostr.short(r.merge_commit)))
+                        self._mark_pending(r, r.merge_commit, "push", "")
                 else:
                     try:
                         self.take_landing(r, pr.merge_commit, False)
@@ -804,7 +840,7 @@ def run(inv: Invocation, a: argparse.Namespace, held: List[Details]) -> int:
     held.append(details)
     ctx = Ctx(inv.deadline(a.deadline) / 1e9)
     m = Merge(inv, Git(ctx, inv.env), ctx,
-              optimistic_allowed(inv.env, work_item_slug(capsule)))
+              optimistic_allowed(inv.env, work_item_slug(capsule)), capsule)
     try:
         return m.judge(details)
     finally:
@@ -835,14 +871,42 @@ def main(argv: Optional[List[str]] = None, environ: Optional[Mapping[str, str]] 
         code = 2
     if code != 0:
         remove_stale(landing_out)
-    elif landing_out and held:
-        try:
-            atomic.write(landing_out, jsonout.dumps(landing_of(held[0])).encode("utf-8"), 0o644)
-        except OSError as err:
-            inv.summary = "every PR landed, but the landing record %s could not be written: %s" % (landing_out, err)
+    else:
+        # the optimistic landings' post-merge light verification, inside
+        # this process — the merge lock is held for the whole run. A red
+        # one reverts the baseline and opens a fix ticket without
+        # failing the gate; one that could not finish keeps the run not
+        # judged (exit 2), its entry pending for the re-run to resume
+        if held:
+            why = _post_merge(inv, a, held[0])
+            if why:
+                inv.summary = "not judged: post-merge verification %s" % why
+                code = 2
+        if code != 0:
             remove_stale(landing_out)
-            code = 2
+        elif landing_out:
+            try:
+                atomic.write(landing_out, jsonout.dumps(landing_of(held[0])).encode("utf-8"), 0o644)
+            except OSError as err:
+                inv.summary = "every PR landed, but the landing record %s could not be written: %s" % (landing_out, err)
+                remove_stale(landing_out)
+                code = 2
     return inv.finish(code)
+
+
+def _post_merge(inv: Invocation, a: argparse.Namespace, d: Details) -> str:
+    """The optimistic landings' post-merge light verification
+    (pfstep/postmerge), run inside this process under the same deadline:
+    the merge lock is held for the whole run, so the verification runs
+    inside it, never a task lane. Answers "" when it finished — a red
+    check included: a fix ticket, not a merge refusal — and why the run
+    is not judged otherwise."""
+    try:
+        return postmerge.run(os.path.abspath(a.capsule), d, inv,
+                             Ctx(inv.deadline(a.deadline) / 1e9),
+                             default_engine(inv.env))
+    except (KeyboardInterrupt, runner.Interrupted):
+        return "was interrupted (context canceled)"
 
 
 if __name__ == "__main__":

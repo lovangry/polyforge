@@ -188,8 +188,8 @@ class GreenPathTest(_Fixture):
         self.assertEqual(self.post(details), "")
         with open(self.argv_out) as f:
             calls = [json.loads(line) for line in f if line.strip()]
-        self.assertEqual(calls, [["--json", "--light", "--base", r.merge_commit + "^"]])
-        self.assertEqual(r.merge_commit + "^", self.moved)
+        self.assertEqual(calls, [["--json", "--light", "--base", self.moved]])
+        self.assertEqual(git(self.owner.dir, "rev-parse", r.merge_commit + "^"), self.moved)
 
     def test_the_nested_roots_join_the_check_set(self) -> None:
         self.fixture(nested=True)
@@ -202,7 +202,7 @@ class GreenPathTest(_Fixture):
         with open(self.argv_out) as f:
             calls = [json.loads(line) for line in f if line.strip()]
         self.assertEqual(len(calls), 2)  # the root and the nested root
-        self.assertEqual(calls[1][-1], r.merge_commit + "^")
+        self.assertEqual(calls[1][-1], self.moved)
 
 
 class RedRevertTest(_Fixture):
@@ -238,7 +238,7 @@ class RedRevertTest(_Fixture):
         self.assertIn(r.merge_commit, ticket)
         self.assertIn(self.moved, ticket)
         # how to reproduce
-        self.assertIn(r.merge_commit + "^", ticket)
+        self.assertIn("--light --base %s" % self.moved, ticket)
 
     def test_the_revert_of_a_bare_origin_restores_the_predecessor(self) -> None:
         self.fixture(bare=True)
@@ -367,8 +367,8 @@ class WiringTest(_Fixture):
         self.assertEqual(rec["mode"], "optimistic")
         self.assertEqual(rec["post_merge"], "passed")
         self.assertEqual(self.entry()["state"], "passed")
-        self.assertEqual(self.base_tip(), r.merge_commit)
-        self.assertIn("post-merge light verification passed", res["summary"])
+        self.assertEqual(self.base_tip(), rec["merge_commit"])
+        self.assertIn("passed its post-merge light verification", res["summary"])
 
     def test_a_red_landing_reverts_and_keeps_the_gate_green(self) -> None:
         self.fixture()
@@ -381,7 +381,8 @@ class WiringTest(_Fixture):
             rec = json.load(f)["repos"][0]
         self.assertEqual(rec["post_merge"], "reverted")
         self.assertEqual(self.base_tip(), self.moved)
-        self.assertIn("fix-ticket.md", self.fix_ticket())
+        self.assertIn("Post-merge fix ticket", self.fix_ticket())
+        self.assertIn("failed its post-merge light verification", res["summary"])
         self.assertIn("reverted", res["summary"])
 
 
