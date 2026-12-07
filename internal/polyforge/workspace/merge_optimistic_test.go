@@ -22,7 +22,7 @@ func TestMergeOptimistic(t *testing.T) {
 		body    string
 		want    MergeSettings // when wantMerge is true
 		wantNil bool          // the section governs nothing
-		errPart string         // the refusal must carry it
+		errPart string        // the refusal must carry it
 	}{
 		{
 			name: "whitelist 模式带白名单",

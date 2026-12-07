@@ -68,7 +68,7 @@ func TestW479IntegrateSectionRefused(t *testing.T) {
 		t.Fatalf("a file without integrate: loads: %+v %v", cfg, err)
 	}
 	_, err = w479Load(t, "workflow_defaults: {}\n", "p")
-	if err == nil || !strings.Contains(err.Error(), "only `steps` and `tiers`") {
-		t.Fatalf("the top-level refusal names the two sections there are: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "only `steps`, `tiers` and `merge`") {
+		t.Fatalf("the top-level refusal names the three sections there are: %v", err)
 	}
 }
