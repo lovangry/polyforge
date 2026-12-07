@@ -57,6 +57,12 @@ steps:
     skill: merge
     model_tier: cheap
     resources: { locks: [merge] }
-    budget: { tool_minutes: 10 }
+    # polyforge#50: the optimistic landing's post-merge light verification
+    # runs inside the step, under the merge lock — the same window a light
+    # verification run ends in its own time under; the window is a bound,
+    # never a spend. The red one's fix ticket is a `pf step hub file`
+    # write, so the step carries the `file` verb
+    hub: { verbs: [file] }
+    budget: { tool_minutes: 90, wall_minutes: 150 }
     wrap_attrs: [integration]
     vars: { verifying_gate: verification }

@@ -147,7 +147,7 @@ resource needs parks the step blocked naming it.
 | `verbs` | the `pf step hub` verbs this step may call, a list of `get`, `list`, `file`, `wrap-attrs`, `batch`, each at most once; default none (`WFC-112` for an unknown or repeated verb). A `batch` holds the step to its verbs and attrs keys for every write inside it |
 | `attrs` | the top-level attrs keys this step may write with `pf step hub attrs <wi> --set <key>`, a list of keys (`^[a-z][a-z0-9_]{0,63}$`), each at most once; default none (`WFC-112`). Listing one grants the step `attrs`; the daemon refuses a write of any key not listed (`DAEMON-403`) |
 
-For example, the integrate lane's revert step: `hub: { verbs: [get, batch], attrs: [integration] }`.
+For example, the integrate lane's revert step: `hub: { verbs: [get, batch], attrs: [integration] }`; develop's merge: `hub: { verbs: [file] }` — the post-merge fix ticket a red optimistic landing leaves ([the optimistic landing](#the-optimistic-landing-develops-merge)).
 
 ### budget keys
 
@@ -722,6 +722,64 @@ settled at its dispatch). The model-chain
 half of the same overlay (`--models`) outranks every candidate source of
 that step's dispatches for the whole ticket; see
 [config.md](config.md#pf-override--the-per-step-overlay).
+
+## The optimistic landing (develop's merge)
+
+A develop work item's merge gate lands the PRs at the verified heads;
+one that finds the default branch moved since verification fails back to
+`sync` — that is the lane's rule. The optimistic landing (polyforge#50)
+is its one opt-in exception: when the work item's project switches it on
+(the workspace yaml's `merge.<project>.optimistic`,
+[config.md](config.md#merge--the-merge-gates-optimistic-landing)) and a
+repo's published change intersects none of the default branch's new
+commits (`git diff --name-only` against the base verification recorded,
+the script's own judgment, per repo — an intersecting repo fails exactly
+as before), `merge.py` squashes the PR straight onto the moved baseline:
+the landing record carries `mode: optimistic`. A repo whose verifying
+gate records no base (micro's evidence) never lands optimistically.
+
+The landing is provisional until its post-merge light verification ran —
+inside the same dispatch, under the merge lock the step already holds: a
+detached worktree of the task repo at the merge commit, the scope
+engine's light plan (`--light --base` the landing's predecessor), every
+check's log under `artifacts/merge/logs/<repo>/`. Its outcome lands in
+the landing record's `post_merge`:
+
+| Outcome | Meaning |
+|---|---|
+| `passed` | the light plan was green at the merge commit |
+| `reverted` | a red one: the baseline was restored to the landing's predecessor — exactly as if the landing never happened — and the fix ticket `artifacts/merge/fix-ticket.md` was written (the failing checks with their log tails, the reverted merge commit, what the baseline was restored to, how to reproduce); the step files it with its `file` hub verb and hands off `done` — a red post-merge is no FAIL of the merge gate and never a rewind |
+| `revert-failed` | the revert lost its race (the baseline moved again): the baseline stands where it is, the fix ticket is filed the same way |
+| `superseded` | the baseline moved again before the verification ran: nothing reverts, nothing is filed |
+| `interrupted` | the run's deadline cut the verification (exit 2, not judged): its pending entry — `artifacts/merge/post-merge.json`, written the moment the landing landed — stays, and the re-run resumes it |
+
+A crash between the landing and its verification is held by that same
+pending entry: a re-run of the merge step verifies the recorded landing
+instead of landing again. The forge side knows one boundary: a remote
+that refuses the revert's force-with-lease (branch protection) leaves
+the baseline standing — `revert-failed`, the fix ticket filed the same
+way — so the gray rollout starts on no-forge projects.
+
+**The gray rollout.** The switch is read live at every dispatch (never
+frozen at the claim), so one edit of the workspace yaml is the whole
+rollback — no re-release needed. Three steps, each with its exit before
+the next:
+
+1. **`whitelist` with one pilot ticket** (`merge.<project>.optimistic:
+   whitelist`, the ticket's slug in `merge.<project>.whitelist`). Exit:
+   the integration lane's full gate green over the pilot's landing, and
+   its `post_merge` outcome recorded in the wrap's `integration` attr.
+2. **The revert worked as designed** — the pilot (or the next whitelisted
+   ticket) produced a red post-merge and the baseline came back to the
+   landing's predecessor, the fix ticket filed and claimed, or several
+   landings passed and none needed it: watching that the safety net holds,
+   not hoping it is never used. Exit: every whitelisted landing's outcome
+   reads `passed`, `reverted` or `superseded` in the wrap — never
+   `revert-failed` on a protected remote.
+3. **`on` for the project** (`merge.<project>.optimistic: on`). A red
+   post-merge storm is the owner's one-edit way back: switch the mode
+   back and the next dispatches of the project fail to `sync` again,
+   exactly as before polyforge#50.
 
 ## Error codes
 

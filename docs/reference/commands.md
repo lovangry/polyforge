@@ -861,19 +861,31 @@ the lane's own identity.
   one must target the default branch, head the published branch and stand
   at the verified head, and origin's default branch must still be at the
   base the verification result records (`details.repos[].base`, when it
-  records one). No PR branch is updated with the default branch: a default
-  branch that advanced after verification, or a forge refusal, is the sync
+  records one) — unless the work item's project opted into the optimistic
+  landing (polyforge#50; the workspace yaml's `merge.<project>.optimistic`,
+  off by default) and the repo's published change intersects none of the
+  default branch's new commits: the script squashes straight onto the
+  moved baseline (`mode: optimistic`) and then, inside the merge lock,
+  light-verifies the merge commit itself (`pfstep/postmerge`: a detached
+  worktree, the scope engine's light plan against the landing's
+  predecessor; a red one reverts the baseline to the landing's predecessor
+  and writes `artifacts/merge/fix-ticket.md`, the landing record naming it
+  `post_merge: reverted` — exit 0 still; a deadline-interrupted one is a
+  2, its pending entry `artifacts/merge/post-merge.json` resumed by a
+  re-run). No PR branch is updated with the default branch: a default
+  branch that advanced after verification outside the optimistic landing, or a forge refusal, is the sync
   step's again. Details: `repos[{name, pr_url, branch, head,
-  published, merge_commit, how, branch_side, by_this_run, why}]`,
-  `merge_commits`. Exit 0: every PR landed; 1: a PR moved, is closed or
+  published, merge_commit, how, mode, post_merge, branch_side, by_this_run, why}]`,
+  `merge_commits`. Exit 0: every PR landed (a red post-merge included: the
+  baseline was reverted, a fix ticket written); 1: a PR moved, is closed or
   retargeted, was merged elsewhere off the verified head, the default
   branch advanced after the verified version (origin's default branch is no
   longer the verified base), or the forge refused (the later PRs stay open; the merged ones are landed and a
   re-run takes them); 2: not judged (an unreadable file, a published repo
   the verification names no head for, a no-forge entry with no title, gh or
-  git unreachable). On exit 0
+  git unreachable, a post-merge verification the deadline interrupted). On exit 0
   `--landing-out` gets the landing record (`{state: landed, repos[{repo,
-  pr, head, how, light_verified_head, merge_commit, accepted}],
+  pr, head, how, light_verified_head, merge_commit, mode, post_merge, accepted}],
   merge_commits}`: the verified head as the head and the light-verified
   one; a `merged_elsewhere` repo's head its branch side, `accepted:
   true`), which the merge skill registers with `pf step hub wrap-attrs

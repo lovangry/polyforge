@@ -304,7 +304,7 @@ func TestShippedDevelopMergeOptimisticLanding(t *testing.T) {
 	if strings.Join(m.Hub, ",") != "file" {
 		t.Fatalf("develop/merge must carry the `file` hub verb (the post-merge red's fix ticket): %+v", m)
 	}
-	if wf.step("merge").Gate || wf.step("merge").OnFail.Target != "sync" {
+	if !wf.step("merge").Gate || wf.step("merge").OnFail.Target != "sync" {
 		t.Fatalf("develop/merge stays a gate rewinding to sync: %+v", wf.step("merge"))
 	}
 	p := spawnStepPrompt(t, developBundle, "merge")
@@ -319,7 +319,7 @@ func TestShippedDevelopMergeOptimisticLanding(t *testing.T) {
 		// files it with the one pre-written line — never reverts or writes it
 		"reverts the baseline to the landing's predecessor",
 		"You never revert the baseline, and you never write the fix ticket yourself",
-		"`pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop`",
+		"`pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop",
 		// the crash window: the pending entry the re-run resumes
 		"the re-run resumes it",
 	} {

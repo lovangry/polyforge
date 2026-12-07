@@ -34,8 +34,10 @@ step writes the body. Each skill says what its step reads and checks before it s
 non-gate's question to the owner) and what its hand-off carries. Data a later command
 needs travels in result files, never in a body: `artifacts/plan.md`,
 `artifacts/build/units.json`, `artifacts/review.md`, `artifacts/sync/result.json`,
-`artifacts/verify/result.json`, `artifacts/publish.json`, `artifacts/merge/result.json`
-and `artifacts/merge/landing.json`. The daemon orchestrates; it judges no content.
+`artifacts/verify/result.json`, `artifacts/publish.json`, `artifacts/merge/result.json`,
+`artifacts/merge/landing.json` and (an optimistic landing's post-merge verification)
+`artifacts/merge/post-merge.json` with `artifacts/merge/fix-ticket.md`. The daemon
+orchestrates; it judges no content.
 
 ## What each step owes
 
@@ -120,7 +122,8 @@ and `artifacts/merge/landing.json`. The daemon orchestrates; it judges no conten
   `pf step hub wrap-attrs integration @artifacts/publish/integration.json` — and writes the
   wrap summary (below, **Skipping merge**).
 - **merge** (gate, `skippable: true`; skill `merge`, `merge.py`, the per-repo merge lock,
-  tool window 10 minutes; wrap attrs `integration`) — checks publish's heads against the verified heads, then
+  tool window 90 minutes within a 150-minute wall window; the `file` hub verb; wrap attrs
+  `integration`) — checks publish's heads against the verified heads, then
   squashes each PR with `gh pr merge --squash --match-head-commit <verified head>` under the
   daemon's merge lock (one per repository, every repo of the item locked in one order) —
   one commit on the default branch per PR, its message the PR title; a repo
@@ -131,7 +134,23 @@ and `artifacts/merge/landing.json`. The daemon orchestrates; it judges no conten
   records `how: squash`, `merge_commit`, and `worktree_synced`; dirty changes use
   stash recovery when necessary. Bare or remote origins use push. A
   PR that moved, the default branch gained commits after verification, closed, was retargeted, merged elsewhere off the verified head or refused
-  by the forge FAILs back to `sync`; sync merges the new default branch and verification runs again. On a pass the command writes the landing record
+  by the forge FAILs back to `sync`; sync merges the new default branch and verification runs again — unless the work item's project opted into
+  the **optimistic landing** (polyforge#50; the workspace yaml's `merge.<project>.optimistic`,
+  off by default) and the published change's files intersect none of the default
+  branch's new commits: the script squashes straight onto the moved baseline (`mode:
+  optimistic`) and then — inside the merge lock, before it answers — runs the light verification
+  at the merge commit (a detached worktree, the scope engine's light plan against the
+  landing's predecessor, logs under `artifacts/merge/logs/<repo>/`). A green one records
+  `post_merge: passed`; a red one reverts the baseline to the landing's predecessor — as if
+  the landing never happened — and writes the fix ticket `artifacts/merge/fix-ticket.md`, which
+  the step files with `pf step hub file` (`post_merge: reverted`; the gate stays green, the
+  fix ticket re-lands the change on a fresh round); a revert that lost its race
+  (`revert-failed`) or a baseline that moved again (`superseded`) files or not accordingly. A
+  crash between the landing and its verification is held by the pending entry the landing
+  wrote (`artifacts/merge/post-merge.json`): the re-run resumes it. The full semantics and the
+  gray rollout's three steps are the [workflow
+  contract](../../docs/reference/workflow-contract.md#the-optimistic-landing-develops-merge)'s.
+  On a pass the command writes the landing record
   (`artifacts/merge/landing.json`: `{state: landed, repos, merge_commits}`) and the step
   registers it — `pf step hub wrap-attrs integration @artifacts/merge/landing.json` — so
   the work item is wrapped with the attrs `integration` (the daemon adds the owner's
@@ -218,7 +237,10 @@ asks instead.
 of 20 minutes (the replays), `verification` `wall_minutes: 150` with a tool window of 90
 minutes (a window that fits the full bar an integration batch's fix ticket runs; a light run
 ends in its own time — the window is a bound, never a spend), `publish` `wall_minutes: 15`: the daemon's step bound T is the larger of its
-global default and three times the estimate. `sync` and `merge` declare a tool window only
-(20 and 10 minutes): each pre-written command derives its own deadline from the window
+global default and three times the estimate. `sync` declares a tool window
+only (20 minutes) — its pre-written command derives its own deadline from the window
 (two minutes under it) and ends — its result written — before the harness's shell call and
-the daemon's supervision cut it. No workflow-level budget.
+the daemon's supervision cut it. `merge` declares a tool window of 90 minutes within a
+150-minute wall window — the optimistic landing's post-merge light verification runs inside
+the step, under the merge lock, and a light run ends in its own time: the window is a
+bound, never a spend. No workflow-level budget.
