@@ -164,6 +164,9 @@ class PostMergeRecordTest(_Fixture):
         self.assertEqual(self.entry()["merge_commit"], "mc2")
         self.assertEqual(self.entry()["revert"], {"kind": "push", "source": ""})
         self.assertEqual(postmerge.read(self.tmp)["app"]["merge_commit"], "mc2")
+        # a repo without a landing carries no entry — the resume reads
+        # the newest landing of ITS OWN repo, never another one's
+        self.assertNotIn("other", postmerge.read(self.tmp))
 
 
 class GreenPathTest(_Fixture):
