@@ -1827,10 +1827,43 @@ class ReplayError(Exception):
 _REPLAY_TOKEN = re.compile(r"[^A-Za-z0-9._-]+", re.ASCII)
 REPLAY_DIR = "pf-replay"
 
+# the files base_setup's install answers for: a shared replay tree is reused
+# while the unit's commit carries the same ones (polyforge#53's install is
+# what a per-unit worktree paid for, 156s/unit against 10.7s of real run)
+_SETUP_LOCKFILES = ("pnpm-lock.yaml", "pnpm-lock.yml", "package-lock.json", "yarn.lock",
+                    "go.sum", "Cargo.lock", "poetry.lock", "uv.lock", "requirements.txt")
+
+
+def replay_setup_key(wt: str, commit: str) -> Optional[str]:
+    """The setup inputs a commit declares (its lockfile blobs), or None when
+    they cannot be read — a None key never reuses a tree, so an unreadable
+    commit pays its own base_setup rather than inheriting another's."""
+    out, why = run_git(wt, "ls-tree", commit, "--", *_SETUP_LOCKFILES)
+    if why is not None:
+        return None
+    return out.strip()
+
+
+def drop_replay_tree(repo_dir: str, wt: str) -> None:
+    """Remove one replay worktree and whatever base_setup installed in it."""
+    run_git(repo_dir, "worktree", "remove", "--force", wt, timeout=WORKTREE_TIMEOUT)
+    shutil.rmtree(wt, ignore_errors=True)
+    run_git(repo_dir, "worktree", "prune")
+
+
+class _SharedReplayTree:
+    """A replay worktree kept across the units of one repo: its base_setup
+    (an install) runs once, each later unit resets the tree to its own
+    commit — ignored paths (node_modules, build output) survive the reset."""
+
+    def __init__(self, wt: str) -> None:
+        self.wt = wt
+        self.setup_key: Optional[str] = None
+
 
 def replay(capsule_dir: str, unit: Unit, run: Dict[str, Any], commit: str, where: str, deadline_at: float, unit_timeout: float,
            log_dir: str, seq: int, env: Mapping[str, str], co: container.ContainerOptions,
-           isolation: str) -> Dict[str, Any]:
+           isolation: str, pool: Optional[Dict[str, "_SharedReplayTree"]] = None) -> Dict[str, Any]:
     """The unit's run on the tree of one commit — its test commit, or a
     pre_existing_red unit's change base; its ReplayResult as the details
     carry it. ReplayError for an infrastructure failure."""
@@ -1851,17 +1884,38 @@ def replay(capsule_dir: str, unit: Unit, run: Dict[str, Any], commit: str, where
     clone_isolation = isolation
     if not clone_isolation:
         clone_isolation = runner.ISOLATION_CONTAINER if container.has_dockerfile_at(repo_dir, "HEAD") else runner.ISOLATION_HOST
-    run_git(repo_dir, "worktree", "prune")
-    token = "%d-%s-%s" % (seq, _REPLAY_TOKEN.sub("-", unit.id).strip("-"), secrets.token_hex(4))
-    wt_rel = ".git/" + REPLAY_DIR + "/" + token
-    wt = os.path.join(repo_dir, wt_rel)
-    try:
-        os.makedirs(os.path.dirname(wt), exist_ok=True)
-    except OSError as err:
-        raise ReplayError("repos/%s: %s" % (unit.repo, err)) from None
-    _, why = run_git(repo_dir, "worktree", "add", "--detach", wt, commit, timeout=WORKTREE_TIMEOUT)
-    if why is not None:
-        raise ReplayError("repos/%s: the worktree of %s %s could not be added: %s" % (unit.repo, where, short_sha(commit), why))
+    # a host-isolated replay may share one worktree across a repo's units
+    # (the container path mounts the worktree, so it keeps its own)
+    shared = pool if pool is not None and clone_isolation == runner.ISOLATION_HOST else None
+    tree = shared.get(unit.repo) if shared is not None else None
+    own = tree is None
+    if tree is not None:
+        wt = tree.wt
+        wt_rel = os.path.relpath(wt, repo_dir)
+        # reset moves the tracked tree to this unit's commit; clean drops the
+        # last unit's untracked files (never -x: ignored paths stay, and with
+        # them base_setup's install)
+        _, why = run_git(wt, "reset", "--hard", commit, timeout=WORKTREE_TIMEOUT)
+        if why is not None:
+            raise ReplayError("repos/%s: the shared replay worktree could not be reset to %s %s: %s" % (unit.repo, where, short_sha(commit), why))
+        _, why = run_git(wt, "clean", "-fdq", timeout=WORKTREE_TIMEOUT)
+        if why is not None:
+            raise ReplayError("repos/%s: the shared replay worktree could not be cleaned for %s %s: %s" % (unit.repo, where, short_sha(commit), why))
+    else:
+        run_git(repo_dir, "worktree", "prune")
+        token = "%d-%s-%s" % (seq, _REPLAY_TOKEN.sub("-", unit.id).strip("-"), secrets.token_hex(4))
+        wt_rel = ".git/" + REPLAY_DIR + "/" + token
+        wt = os.path.join(repo_dir, wt_rel)
+        try:
+            os.makedirs(os.path.dirname(wt), exist_ok=True)
+        except OSError as err:
+            raise ReplayError("repos/%s: %s" % (unit.repo, err)) from None
+        _, why = run_git(repo_dir, "worktree", "add", "--detach", wt, commit, timeout=WORKTREE_TIMEOUT)
+        if why is not None:
+            raise ReplayError("repos/%s: the worktree of %s %s could not be added: %s" % (unit.repo, where, short_sha(commit), why))
+        if shared is not None:
+            tree = _SharedReplayTree(wt)
+            shared[unit.repo] = tree
     try:
         workdir = wt
         if cwd != ".":
@@ -1890,6 +1944,15 @@ def replay(capsule_dir: str, unit: Unit, run: Dict[str, Any], commit: str, where
         verdict, hit = replay_verdict(res.exit, res.timed_out, run_output(capsule_dir, res.log), declared)
         setup: Optional[Dict[str, Any]] = None
         lines = base_setup_lines(wt) if verdict == "not_runnable" else []
+        key: Optional[str] = None
+        if tree is not None and lines:
+            key = replay_setup_key(wt, commit)
+            if key is not None and tree.setup_key == key:
+                # this tree already carries what base_setup installs for this
+                # commit's lockfiles: no install is owed here (a run that still
+                # cannot find its toolchain is judged not runnable below — it
+                # never passes on another unit's setup)
+                lines = []
         if hit is not None and lines:
             because = hit
             setup = {"because": because, "first_log": keep_first_run(log_dir, res.log), "commands": []}
@@ -1911,12 +1974,14 @@ def replay(capsule_dir: str, unit: Unit, run: Dict[str, Any], commit: str, where
                     hit = {"toolchain": because["toolchain"], "rule": BASE_SETUP_RULE, "line": failed}
                     break
             else:
+                if tree is not None and key is not None:
+                    tree.setup_key = key
                 res = run_in(line, workdir, log_dir, until - time.time())
                 verdict, hit = replay_verdict(res.exit, res.timed_out, run_output(capsule_dir, res.log), declared)
     finally:
-        run_git(repo_dir, "worktree", "remove", "--force", wt, timeout=WORKTREE_TIMEOUT)
-        shutil.rmtree(wt, ignore_errors=True)
-        run_git(repo_dir, "worktree", "prune")
+        # a tree this call created for the pool is dropped once, by the pool
+        if own and shared is None:
+            drop_replay_tree(repo_dir, wt)
     out: Dict[str, Any] = {
         "exit_code": res.exit,
         "red": verdict == "red",
@@ -2155,55 +2220,60 @@ def build(inv: Invocation, args: List[str], environ: Mapping[str, str], runtime:
         # the replay's place in the details: after units_file
         inv.details = d = {"units_file": d["units_file"], "replay": d["replay"], "units": units, "test_weakened": d["test_weakened"]}
         env = dict(environ)
-        for i, (u, bu) in enumerate(entries):
-            run = decls[i]["run"]
-            commit, where = u.test_commit, "test commit"
-            if u.pre_existing_red:
-                commit, where = bases[i], "the change's base"
-            inv.say("unit %s: replaying `%s` at %s %s (%d/%d)" % (u.id, gotext.shell_join(run["argv"]), where, short_sha(commit), i + 1, len(entries)))
-            try:
-                rr = replay(c.dir, u, run, commit, where, deadline_at, ns.unit_timeout / duration.SECOND,
-                            os.path.join(logs, "replay", str(i + 1)), i + 1, env, co, ns.isolation)
-            except (KeyboardInterrupt, runner.Interrupted) as err:
-                inv.summary = "interrupted while replaying unit %s (%s): nothing is proven" % (u.id, err or "interrupt")
-                return 2
-            except ReplayError as err:
-                bu["replay_error"] = str(err)
-                inv.summary = "unit %s could not be replayed (an infrastructure failure, never the unit's verdict): %s" % (u.id, err)
-                return 2
-            if rr.get("log"):
-                log_abs = rr["log"] if os.path.isabs(rr["log"]) else os.path.join(c.dir, rr["log"])
-                tail = secretpat.mask(tail_lines(log_abs, OUTPUT_TAIL_LINES))
-                if tail:
-                    rr["output_tail"] = tail
-                inv.logs.append(rr["log"])
-            setup = rr.get("setup")
-            if setup is not None:
-                inv.logs.extend(x for x in [setup["first_log"]] + [c.get("log", "") for c in setup["commands"]] if x)
-            bu["replay"] = rr
-            inv.say(replay_end_line(u.id, rr))
-            if rr.get("not_started"):
-                inv.summary = "unit %s was not replayed: the deadline (%s) had passed" % (u.id, duration.format(window))
-                return 2
-            if rr["timed_out"]:
-                inv.summary = "unit %s's replay was killed at its time limit (%s): not judged" % (u.id, duration.format(ns.unit_timeout))
-                return 2
-            if not_run(rr["exit_code"]):
-                inv.summary = "unit %s's run `%s` could not run at %s (exit %d: the command is missing or not executable there): not judged" % (
-                    u.id, rr["line"], where, rr["exit_code"])
-                return 2
-            hit = rr.get("not_runnable")
-            if hit is not None:
-                problems.append("unit %s: its run `%s` could not run at %s %s (not runnable — %s %s: `%s`): no red evidence"
-                                % (quote(clip_text(u.id)), rr["line"], where, short_sha(commit), hit["toolchain"], hit["rule"], clip_text(hit["line"])))
-                continue
-            if not rr["red"]:
+        pool: Dict[str, _SharedReplayTree] = {}
+        try:
+            for i, (u, bu) in enumerate(entries):
+                run = decls[i]["run"]
+                commit, where = u.test_commit, "test commit"
                 if u.pre_existing_red:
-                    problems.append("unit %s: its run `%s` exited 0 on the tree of the change's base %s — the test was green before the change, so it was not already red (pre_existing_red is wrong) and the unit has no red evidence"
-                                    % (quote(clip_text(u.id)), rr["line"], short_sha(commit)))
-                else:
-                    problems.append("unit %s: its run `%s` exited 0 on the tree of test_commit %s — the test passes before its implementation (never red, or weakened since)"
-                                    % (quote(clip_text(u.id)), rr["line"], short_sha(commit)))
+                    commit, where = bases[i], "the change's base"
+                inv.say("unit %s: replaying `%s` at %s %s (%d/%d)" % (u.id, gotext.shell_join(run["argv"]), where, short_sha(commit), i + 1, len(entries)))
+                try:
+                    rr = replay(c.dir, u, run, commit, where, deadline_at, ns.unit_timeout / duration.SECOND,
+                                os.path.join(logs, "replay", str(i + 1)), i + 1, env, co, ns.isolation, pool)
+                except (KeyboardInterrupt, runner.Interrupted) as err:
+                    inv.summary = "interrupted while replaying unit %s (%s): nothing is proven" % (u.id, err or "interrupt")
+                    return 2
+                except ReplayError as err:
+                    bu["replay_error"] = str(err)
+                    inv.summary = "unit %s could not be replayed (an infrastructure failure, never the unit's verdict): %s" % (u.id, err)
+                    return 2
+                if rr.get("log"):
+                    log_abs = rr["log"] if os.path.isabs(rr["log"]) else os.path.join(c.dir, rr["log"])
+                    tail = secretpat.mask(tail_lines(log_abs, OUTPUT_TAIL_LINES))
+                    if tail:
+                        rr["output_tail"] = tail
+                    inv.logs.append(rr["log"])
+                setup = rr.get("setup")
+                if setup is not None:
+                    inv.logs.extend(x for x in [setup["first_log"]] + [c.get("log", "") for c in setup["commands"]] if x)
+                bu["replay"] = rr
+                inv.say(replay_end_line(u.id, rr))
+                if rr.get("not_started"):
+                    inv.summary = "unit %s was not replayed: the deadline (%s) had passed" % (u.id, duration.format(window))
+                    return 2
+                if rr["timed_out"]:
+                    inv.summary = "unit %s's replay was killed at its time limit (%s): not judged" % (u.id, duration.format(ns.unit_timeout))
+                    return 2
+                if not_run(rr["exit_code"]):
+                    inv.summary = "unit %s's run `%s` could not run at %s (exit %d: the command is missing or not executable there): not judged" % (
+                        u.id, rr["line"], where, rr["exit_code"])
+                    return 2
+                hit = rr.get("not_runnable")
+                if hit is not None:
+                    problems.append("unit %s: its run `%s` could not run at %s %s (not runnable — %s %s: `%s`): no red evidence"
+                                    % (quote(clip_text(u.id)), rr["line"], where, short_sha(commit), hit["toolchain"], hit["rule"], clip_text(hit["line"])))
+                    continue
+                if not rr["red"]:
+                    if u.pre_existing_red:
+                        problems.append("unit %s: its run `%s` exited 0 on the tree of the change's base %s — the test was green before the change, so it was not already red (pre_existing_red is wrong) and the unit has no red evidence"
+                                        % (quote(clip_text(u.id)), rr["line"], short_sha(commit)))
+                    else:
+                        problems.append("unit %s: its run `%s` exited 0 on the tree of test_commit %s — the test passes before its implementation (never red, or weakened since)"
+                                        % (quote(clip_text(u.id)), rr["line"], short_sha(commit)))
+        finally:
+            for _repo, _tree in pool.items():
+                drop_replay_tree(os.path.join(c.repos_dir, _repo), _tree.wt)
     if problems:
         inv.summary = "%d of %d unit(s) fail the test-first check: %s" % (len(problems), len(units), "; ".join(clip_list(problems, 3)))
         return 1

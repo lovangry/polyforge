@@ -609,6 +609,24 @@ class CarriesTest(GitCase):
         self.assertEqual(facts.js_imports("a/s.mjs", ["import\u2003'./x.mjs'"], have), [])
 
 
+class ReplaySetupKeyTest(GitCase):
+    """replay_setup_key: the lockfile blobs a commit declares — the inputs a
+    shared replay tree's base_setup installed for."""
+
+    def test_key_moves_with_the_lockfile_alone(self) -> None:
+        r = Repo(self.new_dir("r"), {"pnpm-lock.yaml": "lock v1\n"})
+        first = r.head()
+        same = r.commit("docs", {"README.md": "docs\n"})
+        moved = r.commit("deps", {"pnpm-lock.yaml": "lock v2\n"})
+        a = facts.replay_setup_key(r.dir, first)
+        b = facts.replay_setup_key(r.dir, same)
+        c = facts.replay_setup_key(r.dir, moved)
+        self.assertIsNotNone(a)
+        self.assertEqual(a, b, "a commit without a lockfile change reuses the install")
+        self.assertNotEqual(a, c, "a lockfile change asks base_setup again")
+        self.assertIsNone(facts.replay_setup_key(r.dir, "no-such-commit"), "an unreadable commit never reuses a tree")
+
+
 class NotRunnableRuleTest(unittest.TestCase):
     """The repository-declared not-runnable rules (polyforge#50 AC5): a
     replay's classification hears the `not_runnable_rule=` lines of the
