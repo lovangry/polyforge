@@ -471,6 +471,17 @@ func (d *Daemon) resumePausedRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	canonical := d.canonWI(wi)
 	d.rt.NoteAlias(wi, canonical)
+	// polyforge#52: a resume starts a run, so it takes a spawn slot exactly
+	// as a claim does — it used to skip the cap, and a batch of resumes put
+	// 14 runs on a machine capped at 6. busyLocked() counts the runtime's
+	// live jobs plus the claims under way; a paused record is not live, so
+	// its slot is free only if the cap has room.
+	if d.q.FreeSlots() <= 0 {
+		writeErrOf(w, &api.Error{Code: api.ErrDaemonConflict, Detail: fmt.Sprintf(
+			"%s: no spawn slot is free (%d/%d — the runs this daemon holds plus the claims under way); a resume starts a run, so it waits for one: let a run finish, or pause one and resume it after this one, then retry",
+			canonical, d.q.Busy(), d.q.MaxConcurrent())})
+		return
+	}
 	// the pause close released the job's observe monitor; the resumed
 	// derivation's RTRecovered rebuilds it (observe builds a monitor for
 	// a recovery nothing watches)

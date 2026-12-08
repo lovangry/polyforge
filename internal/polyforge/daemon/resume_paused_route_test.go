@@ -194,3 +194,36 @@ func TestResumePausedRouteClosedByRecovery(t *testing.T) {
 		t.Fatalf("resume over a job the recovery closed = %+v, want the closed outcome", res)
 	}
 }
+
+// TestResumePausedRouteRefusesWhenEverySlotIsTaken: polyforge#52 — a resume
+// starts a run, so it takes a spawn slot exactly as a claim does. A batch
+// of resumes used to skip the cap (14 runs on a machine capped at 6). With
+// every slot taken the door answers DAEMON-409 naming the cap and starts
+// nothing; the paused record keeps its resumability for the next free slot.
+func TestResumePausedRouteRefusesWhenEverySlotIsTaken(t *testing.T) {
+	td := newTestDaemon(t, func(c *Config) {
+		c.DrainInterval = time.Hour
+		c.MaxConcurrent = 1
+	})
+	pauseForResume(t, td, "wi_paused")
+	clearHubCleanPause(td)
+	td.submitClaim(t, "wi_live")
+	waitState(t, td, "wi_live", "running")
+	if n := td.q.Busy(); n != 1 {
+		t.Fatalf("the live run must hold the only slot, busy = %d", n)
+	}
+	spawns := td.spawner.callCount()
+	attaches := attachCount(td.hub)
+	_, err := td.client.ResumePaused("wi_paused")
+	var ae *api.Error
+	if !errors.As(err, &ae) || ae.Code != api.ErrDaemonConflict {
+		t.Fatalf("a resume with no free slot must answer DAEMON-409, got %v", err)
+	}
+	if !strings.Contains(ae.Detail, "1/1") {
+		t.Fatalf("the refusal must name the cap, got %q", ae.Detail)
+	}
+	if td.spawner.callCount() != spawns || attachCount(td.hub) != attaches {
+		t.Fatalf("nothing may be attached or spawned with every slot taken")
+	}
+	waitState(t, td, "wi_paused", "paused")
+}
