@@ -2053,11 +2053,20 @@ class Engine:
     # -------------------------------------------------------------------
 
     def add_cmd(self, phase: str, cmd: str) -> None:
-        self.commands.append(["", phase, "default", cmd])
+        self.commands.append(["", phase, "default", self.expand_base(cmd)])
 
     def add_conf_cmds(self, phase: str, records: Sequence[Tuple[str, str]]) -> None:
         for name, cmd in records:
-            self.commands.append([name, phase, "conf", cmd])
+            self.commands.append([name, phase, "conf", self.expand_base(cmd)])
+
+    def expand_base(self, cmd: str) -> str:
+        """The command's ``{base}`` words replaced with the resolved diff
+        base (polyforge#51), so a diff-based gate asks git for this diff's
+        own files. Left as written when no base resolved: the command then
+        fails loudly, never silently the branch default's whole diff."""
+        if self.base_sha == "":
+            return cmd
+        return cmd.replace("{base}", self.base_sha)
 
     def name_commands(self) -> None:
         """Name the analyzer-default commands <phase>-<i> in report order. A
@@ -2099,7 +2108,7 @@ class Engine:
         reports: Dict[str, Dict[str, str]] = {}
         for name, fmt, path in self.conf_report:
             reports.setdefault(name, {"format": fmt, "path": path})
-        reruns = {k: v[0] for k, v in bound(self.conf_rerun).items()}
+        reruns = {k: self.expand_base(v[0]) for k, v in bound(self.conf_rerun).items()}
         commands = []
         for name, phase, source, cmd in self.commands:
             commands.append({
@@ -2127,7 +2136,7 @@ class Engine:
             "paths": list(self.changed),
             "commands": commands,
             "test_glob": list(self.conf_globs),
-            "base_setup": list(self.conf_base_setup),
+            "base_setup": [self.expand_base(s) for s in self.conf_base_setup],
             "runner": self.conf_runner or None,
             "e2e_runner": self.conf_e2e_runner or None,
             "suite_glob": list(self.conf_suite_glob),
@@ -2210,7 +2219,10 @@ class Engine:
                     return 1
                 sys.stderr.write("verify-scope: skipped %s (missing %s): %s\n" % (name, missing, cmd))
                 continue
-            c = subprocess.run(["bash", "-c", cmd], cwd=self.root,
+            env = dict(os.environ)
+            if self.base_sha != "":
+                env["PF_VERIFY_BASE"] = self.base_sha
+            c = subprocess.run(["bash", "-c", cmd], cwd=self.root, env=env,
                                stdout=sys.stderr, stderr=sys.stderr, stdin=subprocess.DEVNULL)
             if c.returncode != 0:
                 sys.stderr.write("verify-scope: reported command failed: %s\n" % cmd)

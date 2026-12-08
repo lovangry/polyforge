@@ -72,6 +72,8 @@ class EngineReport:
     diagnostics: Optional[List[str]]
     # e2e_selection: {mode, suites, uncovered_paths, full_commands} (None = none)
     e2e_selection: Optional[Dict[str, Any]]
+    # base: the resolved diff base sha ("" when the report names none)
+    base: str = ""
 
 
 def _typed(obj: Dict[str, Any], key: str, typ: type, what: str) -> Any:
@@ -162,6 +164,7 @@ def decode_report(raw: bytes) -> EngineReport:
         paths=_strings(doc, "paths", "report.paths"),
         commands=cmds,
         test_glob=_strings(doc, "test_glob", "report.test_glob") or [],
+        base=_str(doc, "base", "report.base") or "",
         base_setup=_strings(doc, "base_setup", "report.base_setup") or [],
         diagnostics=_strings(doc, "diagnostics", "report.diagnostics"),
         e2e_selection=sel,

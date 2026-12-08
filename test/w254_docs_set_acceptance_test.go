@@ -454,13 +454,14 @@ func TestW254QuickstartsMovedIntact(t *testing.T) {
 // - the v0.2.1 section appended with a project repository pinned to a development branch (name=url#branch at registration: clone --branch, sync, verification, publish and merge all target the pin, recorded in capsule.json's repo_branches; a missing pinned branch fails the claim, an unpinned repo byte-identical to before)
 // - the v0.2.1 section appended with the capsule's message language following the work item's goal (the PR title Simplified Chinese by default, the goal read from runtime-state/work-item.json by commitmsg.goal_language, commitlang.py and its repository-history reading retired; the conventional prefix and the repo's commit-msg validation stay the judge)
 // - the v0.2.1 section appended with dispatch allocations spreading along the candidate chain (a step with no anchor in the live list takes the first candidate no other in-flight dispatch of the same daemon holds, occupancy the full candidate string, a fully held chain answering the head; an anchored step never consults occupancy and the choice is persisted as the anchor at step_start, so crash recovery derives it from execution.json alone)
+// - the v0.2.1 section appended with the verify bar deduplicating, merging supplements and carrying the diff base (same-repo byte-identical commands run once with dedup_of, a pass only when the first run's log proves the later check's own marker; vitest-shaped supplements of one argv prefix merge into one analysis:merged(<k>) call over the sorted union of their files; every host command carries PF_VERIFY_BASE and a conf command's {base} words carry the resolved base, unexpanded and failing loudly when none resolves)
 // upgrade-sections:end
 // The file is only routed to, from the install ops page and the README
 // landing page.
 func TestW254UpgradeByteIdentical(t *testing.T) {
 	raw := []byte(w254Read(t, "docs/upgrade.md"))
 	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != "cf74c7f8134276f32a7292620b2458d7ffbceef1b05cd0bab44e62f1388d7bc9" {
+	if got := hex.EncodeToString(sum[:]); got != "a749305ca8639801122bbcad4799ac0759433a16ed4451f0c673a1350b6ad3c1" {
 		t.Fatalf("docs/upgrade.md must stay byte-identical (only routed to, never rewritten): sha256 %s != the pinned pre-move sha256", got)
 	}
 	// the list beside the pin: one whole `// - ` line per appended section

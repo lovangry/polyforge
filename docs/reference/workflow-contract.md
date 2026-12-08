@@ -351,7 +351,12 @@ typed shape as `encoding/json` reads it. The shared scripts are
 and `facts.py` and `integrate.py`
 ([commands.md](commands.md#workflow-scripts--factspy-integratepy)), and
 `fast_checks.py`
-([commands.md](commands.md#builds-checks--fast_checkspy)).
+([commands.md](commands.md#builds-checks--fast_checkspy)), and `verify.py`
+([commands.md](commands.md#the-verification-bar--verifypys-mechanical-run)) —
+the verification bar's mechanical run, whose same-argv checks reuse the first
+run's verdict as `dedup_of`, whose change-analysis supplements merge into one
+vitest call, and whose verification diff base reaches host commands as
+`PF_VERIFY_BASE` / `{base}`.
 Its unit tests are
 `_shared/scripts/tests/` (`python3 -m unittest discover -s
 workflows/_shared/scripts -t workflows/_shared/scripts`); CI runs them

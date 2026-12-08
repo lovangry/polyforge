@@ -1007,7 +1007,15 @@ stderr and contributes nothing.
 Command values — `fast_gate`, `full_command`, the command of a `check`, and
 `base_setup` — are bash: `--run` executes them with `bash -c` from the
 repository root, and a value that begins with `$(` or a backtick is skipped
-with a lint diagnostic. A phase's conf lines, anonymous or named, replace the
+with a lint diagnostic. A command value may carry the placeholder
+`{base}` (polyforge#51): the engine replaces each occurrence with the
+resolved diff base — `--base`'s commit, else the default branch's
+merge-base — wherever a command is shown or run: the JSON report's `cmd`
+strings, the line report and `--run`'s execution alike, so a command
+means the same on the host, in the verification container and in a
+replayed run. A tree where no base resolves keeps the word as written:
+the command then fails loudly, never silently the branch default's whole
+diff. A phase's conf lines, anonymous or named, replace the
 analyzer's default commands of that phase. A `<name>` is letters, digits,
 `.`, `_` and `-`, starts with a letter or digit, is declared once, and is
 never of the form `fast-<n>`, `full-<n>`, `scoped-<n>` or `micro-<n>` (the

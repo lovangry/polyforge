@@ -176,6 +176,10 @@ class ExecSpec:
     # capture: the command's stdout is also answered (ExecResult.stdout);
     # the log keeps it after the command's stderr
     capture: bool = False
+    # env: names added to the runner's environment for this command on
+    # the host (polyforge#51); a container command's allowlist never
+    # reads them
+    env: Optional[Dict[str, str]] = None
 
 
 @dataclass
@@ -357,6 +361,8 @@ class Runner:
                 env = box.rt.client_env()
             else:
                 env = dict(self.env)
+                if spec.env:
+                    env.update(spec.env)
                 if spec.private_tmp:
                     try:
                         private = tmpdir.new()
