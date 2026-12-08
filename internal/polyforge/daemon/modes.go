@@ -138,6 +138,12 @@ type qEntry struct {
 	// owner; no chat is recorded). Persisted so a
 	// replayed claim hands it to the job record exactly like a live submit.
 	Origin runtime.Origin `json:"origin"`
+	// Resume marks an entry that takes a spawn slot for a PAUSED record
+	// this daemon already holds (polyforge#52): the dispatcher continues
+	// it in place through the recovery engine (rt.ResumePaused) instead
+	// of claiming a new run. An operator resume with no free slot queues
+	// itself this way, so the operator never has to retry it by hand.
+	Resume bool `json:"resume,omitempty"`
 	// NotBefore/Deferrals are the DAEMON-503 backoff: a claim the hub
 	// could not be reached for is held back until NotBefore (Take skips
 	// it, so other entries proceed) and each deferral doubles the wait.

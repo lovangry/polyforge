@@ -1305,6 +1305,10 @@ func (d *Daemon) dropSubmitWait(wi string, w *submitWait) bool {
 // was recorded as the work item's submit_rejected event, whether or not
 // a caller hears it.
 func (d *Daemon) startEntry(e qEntry) {
+	if e.Resume {
+		d.resumeEntry(e)
+		return
+	}
 	w := d.takeSubmitWait(e.WorkItemID)
 	err := d.rt.Start(d.runCtx, e.WorkItemID, runtime.StartOpts{
 		Origin: &e.Origin, Models: e.Models,
@@ -1369,6 +1373,25 @@ func (d *Daemon) startEntry(e qEntry) {
 	// skips the line.
 	if e.Origin.Kind == runtime.OriginAuto && err == nil {
 		d.warnMissingClones(e.WorkItemID)
+	}
+}
+
+// resumeEntry continues a PAUSED record the queue held for a free spawn
+// slot (polyforge#52): the dispatcher granted the slot, so this is the
+// same in-place recovery continuation the live-holder route runs — NOT a
+// claim (the runtime already holds the record and its session). The entry
+// leaves the queue either way; a failure is reported on stderr because
+// nothing else is waiting on this dispatch.
+func (d *Daemon) resumeEntry(e qEntry) {
+	outcome, err := d.rt.ResumePaused(d.runCtx, e.WorkItemID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "daemon: the queued resume of %s failed: %v\n", e.WorkItemID, err)
+	}
+	if serr := d.q.Settle(e.WorkItemID); serr != nil {
+		fmt.Fprintf(os.Stderr, "daemon: submit queue persist after %s: %v\n", e.WorkItemID, serr)
+	}
+	if err == nil && outcome != runtime.ResumeAttached {
+		fmt.Fprintf(os.Stderr, "daemon: the queued resume of %s settled as %q (nothing to continue in place)\n", e.WorkItemID, outcome)
 	}
 }
 

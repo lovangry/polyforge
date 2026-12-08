@@ -444,20 +444,9 @@ func queuedSubmit(wi string, placement *submitPlacement, reason string) submitRe
 // ---------------------------------------------------------------------------
 // resume-paused: the live-holder continuation (wi_seWTgHeKtaa8).
 
-// restoreCleanPause re-sets the operator pause flag a resume's hub-side
-// effect cleared (polyforge#52): the daemon refused the in-place resume, so
-// the record must stay paused AND un-resumable-by-restart, exactly as the
-// operator left it. Answers whether the flag is back.
-func (d *Daemon) restoreCleanPause(wi string) bool {
-	if d.hub == nil {
-		return false
-	}
-	if err := d.hub.Do("PATCH", "/api/v1/work-items/"+wi, map[string]any{"clean_pause": true}, nil); err != nil {
-		fmt.Fprintf(os.Stderr, "daemon: %s: the resume was refused for want of a spawn slot, but the operator pause flag could not be set back (%v): the next start resumes it\n", wi, err)
-		return false
-	}
-	return true
-}
+// outcomeQueued is the resume answer's outcome when the resume took no
+// spawn slot and waits in the queue instead (polyforge#52).
+const outcomeQueued = "queued"
 
 // resumePausedRoute serves POST /jobs/{id}/resume-paused — the
 // live-holder half of the operator's `pf resume` on a work item this
@@ -498,23 +487,23 @@ func (d *Daemon) resumePausedRoute(w http.ResponseWriter, r *http.Request) {
 	// as a claim does — it used to skip the cap, and a batch of resumes put
 	// 14 runs on a machine capped at 6. busyLocked() counts the runtime's
 	// live jobs plus the claims under way; a paused record is not live, so
-	// its slot is free only if the cap has room.
+	// its slot is free only if the cap has room. With no slot free the
+	// resume QUEUES instead of refusing: the operator's flag is already
+	// cleared at the hub (the resume's hub-side effect), the paused record
+	// holds no slot of its own, and the dispatcher continues it in place as
+	// soon as one frees — refusing would send the operator back to a manual
+	// retry loop, which is the poll-for-a-slot behaviour this ticket exists
+	// to remove.
 	if d.q.FreeSlots() <= 0 {
-		// the CLI cleared the operator pause at the hub before asking here
-		// (its hub-side effect), so a refusal owes that flag back: left
-		// cleared, the record is resumed by the next daemon start — past
-		// the cap this refusal just kept (polyforge#52).
-		restored := d.restoreCleanPause(canonical)
-		detail := fmt.Sprintf(
-			"%s: no spawn slot is free (%d/%d — the runs this daemon holds plus the claims under way); a resume starts a run, so it waits for one: let a run finish, or pause one and resume it after this one, then retry",
-			canonical, d.q.Busy(), d.q.MaxConcurrent())
-		if restored {
-			detail += "; nothing was resumed and the operator pause is back where it was, so the work item stays paused and resumable"
-		} else {
-			detail += "; the operator pause could not be set back, so the next daemon start resumes it instead"
+		origin := body.Origin.origin()
+		if err := d.q.Enqueue(qEntry{WorkItemID: canonical, Origin: origin, Resume: true}); err != nil {
+			writeErr(w, api.ErrDaemonInternal, "the resume queue could not be persisted: "+err.Error())
+			return
 		}
-		extra, _ := json.Marshal(map[string]any{"clean_pause_restored": restored})
-		writeErrOf(w, &api.Error{Code: api.ErrDaemonConflict, Detail: detail, Extra: extra})
+		fmt.Fprintf(os.Stderr, "daemon: resume %s deferred, no free spawn slot (%d/%d): queued for the next free slot\n", canonical, d.q.Busy(), d.q.MaxConcurrent())
+		writeJSON(w, http.StatusOK, resumePausedResponse{
+			Resumed: true, WorkItemID: canonical, Outcome: outcomeQueued, Deferred: true,
+		})
 		return
 	}
 	// the pause close released the job's observe monitor; the resumed

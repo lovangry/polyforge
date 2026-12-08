@@ -536,14 +536,6 @@ var cmdResume = &Command{
 					fmt.Fprintln(ctx.Stdout, "(once the holder daemon starts, its restart reconciliation attaches the paused session — unless its Cell's execution is disabled, which keeps it paused until pf resume is run again once the Cell admits it; to continue without it use `pf ops end-session <id> --reason ...` then `pf submit <id>`)")
 					return nil
 				}
-				if restored, ok := cleanPauseRestored(ae.Extra); ok && restored {
-					// the refusal put the operator pause back (a resume with
-					// no spawn slot, polyforge#52): the hub-side note below
-					// would be wrong, so the daemon's own detail is the whole
-					// answer (same code, so the exit status and --json
-					// envelope are unchanged)
-					return &api.Error{Code: ae.Code, Extra: ae.Extra, Detail: ae.Detail}
-				}
 				// typed refusal — including the mid-flight block: a missing
 				// capsule / unmapped project answers blocked (the typed
 				// cause names the remediation). The hub side already
@@ -554,6 +546,11 @@ var cmdResume = &Command{
 			}
 			raw, _ := json.Marshal(res)
 			ctx.finish(raw, func() {
+				if res.Deferred {
+					fmt.Fprintf(ctx.Stdout, "resumed %s: clean_pause cleared; no spawn slot is free, so it is queued — the daemon continues it in place as soon as one frees\n", name)
+					fmt.Fprintln(ctx.Stdout, "(no retry needed: `pf watch "+args[0]+" --once` shows it leaving the queue)")
+					return
+				}
 				if res.Outcome == "already_live" {
 					fmt.Fprintf(ctx.Stdout, "resumed %s: the work item is already running on this daemon\n", name)
 					return
@@ -583,22 +580,6 @@ var cmdResume = &Command{
 // project maintainer / admin against the caller, and the daemon's machine
 // key is not that caller. Only then does the local daemon claim and start
 // the WI.
-// cleanPauseRestored reads a refusal's extra: some refusals put back the
-// operator pause flag the resume's hub-side effect cleared (a resume with no
-// spawn slot, polyforge#52), and the answer's copy must not claim the flag
-// is cleared then.
-func cleanPauseRestored(extra json.RawMessage) (bool, bool) {
-	if len(extra) == 0 {
-		return false, false
-	}
-	var e struct {
-		CleanPauseRestored bool `json:"clean_pause_restored"`
-	}
-	if err := json.Unmarshal(extra, &e); err != nil {
-		return false, false
-	}
-	return e.CleanPauseRestored, true
-}
 
 func resumeBlockedWorkItem(ctx *Context, wiID, name string, wi *api.WorkItem, acceptLostWork bool) error {
 	door, err := ctx.aihub().ResumeBlockedWorkItemWith(wiID, api.ResumeBlockedRequest{AcceptLostWork: acceptLostWork})

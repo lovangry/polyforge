@@ -479,8 +479,14 @@ type ResumePausedResponse struct {
 	WorkItemID string `json:"work_item_id"`
 	// Outcome: attached (continued in place) | already_live | closed
 	// (re-attached, but the recovery closed the job) | parked
-	// (re-attached, but the recovery waits on the previous driver Run).
+	// (re-attached, but the recovery waits on the previous driver Run) |
+	// queued (no spawn slot was free, so it waits in the queue and is
+	// continued in place as soon as one frees — polyforge#52).
 	Outcome string `json:"outcome,omitempty"`
+	// Deferred: the resume took no slot and is queued (Outcome queued);
+	// the work item is neither running nor paused-for-the-operator — the
+	// dispatcher continues it when a slot frees.
+	Deferred bool `json:"deferred,omitempty"`
 }
 
 func (d *DaemonClient) ResumePaused(wiID string) (*ResumePausedResponse, error) {

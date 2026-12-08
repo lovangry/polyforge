@@ -200,7 +200,13 @@ func TestResumePausedRouteClosedByRecovery(t *testing.T) {
 // of resumes used to skip the cap (14 runs on a machine capped at 6). With
 // every slot taken the door answers DAEMON-409 naming the cap and starts
 // nothing; the paused record keeps its resumability for the next free slot.
-func TestResumePausedRouteRefusesWhenEverySlotIsTaken(t *testing.T) {
+// TestResumePausedRouteQueuesWhenEverySlotIsTaken: with the cap full an
+// operator resume QUEUES itself instead of being refused (polyforge#52):
+// nothing attaches or spawns while the slots are gone, the record keeps
+// the cleared clean_pause, and the dispatcher continues it IN PLACE once a
+// slot frees — the operator never retries by hand. Refusing here (the
+// previous shape) turned the queue into a poll-for-a-slot loop.
+func TestResumePausedRouteQueuesWhenEverySlotIsTaken(t *testing.T) {
 	td := newTestDaemon(t, func(c *Config) {
 		c.DrainInterval = time.Hour
 		c.MaxConcurrent = 1
@@ -212,41 +218,48 @@ func TestResumePausedRouteRefusesWhenEverySlotIsTaken(t *testing.T) {
 	if n := td.q.Busy(); n != 1 {
 		t.Fatalf("the live run must hold the only slot, busy = %d", n)
 	}
-	// the refusal owes the operator pause back (the CLI cleared it before
-	// asking): script the hub's PATCH so the write is assertable
-	td.hub.mu.Lock()
-	td.hub.memDo = func(method, path string, body, out any) error {
-		if method != "PATCH" || !strings.HasPrefix(path, "/api/v1/work-items/") {
-			return &api.Error{Code: api.ErrDaemonInternal, Detail: "fakeHub: unscripted Do"}
+	spawnedPaused := func() int {
+		td.spawner.mu.Lock()
+		defer td.spawner.mu.Unlock()
+		n := 0
+		for _, c := range td.spawner.calls {
+			if c.WorkItemID == "wi_paused" {
+				n++
+			}
 		}
-		td.hub.mu.Lock()
-		td.hub.cleanPauseCleared = false
-		td.hub.mu.Unlock()
-		return nil
+		return n
 	}
-	td.hub.mu.Unlock()
-
-	spawns := td.spawner.callCount()
+	spawns := spawnedPaused()
 	attaches := attachCount(td.hub)
-	_, err := td.client.ResumePaused("wi_paused")
-	var ae *api.Error
-	if !errors.As(err, &ae) || ae.Code != api.ErrDaemonConflict {
-		t.Fatalf("a resume with no free slot must answer DAEMON-409, got %v", err)
+	res, err := td.client.ResumePaused("wi_paused")
+	if err != nil {
+		t.Fatalf("a resume with no free slot must be accepted and queued: %v", err)
 	}
-	if !strings.Contains(ae.Detail, "1/1") {
-		t.Fatalf("the refusal must name the cap, got %q", ae.Detail)
+	if !res.Resumed || !res.Deferred || res.Outcome != outcomeQueued {
+		t.Fatalf("answer = %+v, want resumed+deferred/%q", res, outcomeQueued)
 	}
-	if !strings.Contains(ae.Detail, "back where it was") {
-		t.Fatalf("a refusal that put the pause flag back must say so, got %q", ae.Detail)
-	}
-	td.hub.mu.Lock()
-	stillCleared := td.hub.cleanPauseCleared
-	td.hub.mu.Unlock()
-	if stillCleared {
-		t.Fatalf("the refused resume must leave clean_pause set, or the next start resumes past the cap")
-	}
-	if td.spawner.callCount() != spawns || attachCount(td.hub) != attaches {
-		t.Fatalf("nothing may be attached or spawned with every slot taken")
+	if spawnedPaused() != spawns || attachCount(td.hub) != attaches {
+		t.Fatalf("nothing may be attached or spawned while every slot is taken")
 	}
 	waitState(t, td, "wi_paused", "paused")
+	if !td.q.IsPending("wi_paused") {
+		t.Fatalf("the queued resume must stay pending for the next free slot")
+	}
+	// free the one slot: the dispatcher must take the queued resume and
+	// continue the paused record in place — an attach, never a claim
+	if _, err := td.client.Pause("wi_live"); err != nil {
+		t.Fatalf("pause the live run to free the slot: %v", err)
+	}
+	waitState(t, td, "wi_live", "paused")
+	td.dispatch()
+	waitState(t, td, "wi_paused", "running")
+	if attachCount(td.hub) != attaches+1 {
+		t.Fatalf("the queued resume must attach the paused record in place, attaches = %d want %d", attachCount(td.hub), attaches+1)
+	}
+	// the recovery engine decides how the record continues (a live bridge
+	// is attached, a dead one is respawned) — what matters here is that it
+	// continued in place rather than being claimed as a new run
+	if td.q.IsPending("wi_paused") {
+		t.Fatalf("the resumed entry must leave the queue")
+	}
 }
