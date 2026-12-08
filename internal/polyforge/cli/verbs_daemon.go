@@ -536,6 +536,14 @@ var cmdResume = &Command{
 					fmt.Fprintln(ctx.Stdout, "(once the holder daemon starts, its restart reconciliation attaches the paused session — unless its Cell's execution is disabled, which keeps it paused until pf resume is run again once the Cell admits it; to continue without it use `pf ops end-session <id> --reason ...` then `pf submit <id>`)")
 					return nil
 				}
+				if restored, ok := cleanPauseRestored(ae.Extra); ok && restored {
+					// the refusal put the operator pause back (a resume with
+					// no spawn slot, polyforge#52): the hub-side note below
+					// would be wrong, so the daemon's own detail is the whole
+					// answer (same code, so the exit status and --json
+					// envelope are unchanged)
+					return &api.Error{Code: ae.Code, Extra: ae.Extra, Detail: ae.Detail}
+				}
 				// typed refusal — including the mid-flight block: a missing
 				// capsule / unmapped project answers blocked (the typed
 				// cause names the remediation). The hub side already
