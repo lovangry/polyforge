@@ -716,7 +716,15 @@ func (d *Daemon) statusJobs() ([]statusJob, int) {
 			if !act.StepStartedAt.IsZero() {
 				age := int64(time.Since(act.StepStartedAt) / time.Second)
 				sj.StepAgeSec = &age
-				if stalledRow(sj.Status, sj.AgentPID, true, time.Since(act.StepStartedAt), stallWindow) {
+				// the stall clock is the dispatch's newest sign of life, not the
+				// shape of its agent handle (polyforge#54)
+				idle := time.Since(act.StepStartedAt)
+				if !act.LastWorkAt.IsZero() {
+					if since := time.Since(act.LastWorkAt); since < idle {
+						idle = since
+					}
+				}
+				if stalledRow(sj.Status, true, idle, stallWindow) {
 					sj.Status = protocol.JobStalled
 				}
 			}
