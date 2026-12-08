@@ -366,6 +366,9 @@ class RepoRun:
     unit_runs: List[UnitRunState] = field(default_factory=list)
     analysis_runs: List[AnalysisState] = field(default_factory=list)
     merged_runs: List[MergedState] = field(default_factory=list)
+    # base_env: the run's diff base as a host-command environment
+    # (PF_VERIFY_BASE; empty when no base resolved)
+    base_env: Dict[str, str] = field(default_factory=dict)
     # reused: the runs this repo already made, keyed by (cwd, argv) — an
     # identical later declaration reuses its conclusion instead of running
     reused: Dict[Tuple[str, Tuple[str, ...]], UnitRunState] = field(default_factory=dict)
@@ -608,7 +611,8 @@ class Verification:
              private_tmp: bool = False, boxed: bool = False, capture: bool = False) -> runner.ExecResult:
         return self.r.exec(
             rr.log_dir,
-            runner.ExecSpec(argv=argv, dir=directory, cwd=cwd, timeout=timeout, private_tmp=private_tmp, capture=capture),
+            runner.ExecSpec(argv=argv, dir=directory, cwd=cwd, timeout=timeout, private_tmp=private_tmp,
+                            capture=capture, env=dict(rr.base_env) or None),
             rr.box if boxed else None,
         )
 
@@ -705,6 +709,11 @@ class Verification:
             m.base = ""
         if m.base:
             m.baseline, m.baseline_ref = m.base, BASELINE_MERGE_BASE
+            # every host command of this repo carries the diff base
+            # (polyforge#51): a diff-based gate names this diff's own
+            # files; a container command's allowlist never reads it — the
+            # {base} placeholder in the engine's report is that route
+            rr.base_env = {"PF_VERIFY_BASE": m.base}
         m.detail = "HEAD verified as the sync step left it: no fetch, no merge; the base is merge-base HEAD origin/" + default
         return ""
 

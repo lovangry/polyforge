@@ -283,6 +283,9 @@ class CheckRun:
         self.seq = 0
         self.details: Dict[str, Any] = {"repo": repo, "reports": [], "commands": []}
         self.head = ""
+        # base_of: each engine report's resolved diff base, by its root —
+        # every command of that root carries it (PF_VERIFY_BASE)
+        self.base_of: Dict[str, str] = {}
 
     def cwd_rel(self, directory: str) -> str:
         """The directory as the record names it: capsule-relative inside the
@@ -311,9 +314,17 @@ class CheckRun:
                 pass
             return None, ref, "the engine exited %d: %s" % (er.exit, tail)
         try:
-            return decode_report(er.stdout), ref, ""
+            rep = decode_report(er.stdout)
         except ReportError as err:
             return None, ref, "the engine's report is unreadable: %s" % err
+        self.base_of[directory] = rep.base
+        return rep, ref, ""
+
+    def base_env(self, directory: str) -> Optional[Dict[str, str]]:
+        """The PF_VERIFY_BASE the report of directory resolved (None when it
+        named no base): every command of that root carries it."""
+        base = self.base_of.get(directory, "")
+        return {"PF_VERIFY_BASE": base} if base != "" else None
 
     def run_command(self, c: EngineCommand, directory: str, root_rel: str) -> Dict[str, Any]:
         """One planned command in its report's root, skipped when its
@@ -328,7 +339,8 @@ class CheckRun:
         log_path = os.path.join(self.log_dir, self.repo, str(self.seq), "command.log")
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         er = self.r.exec_to(runner.ExecSpec(argv=bash_argv(c.cmd), dir=directory, cwd=root_rel,
-                                             timeout=timeout_of(c), private_tmp=True), log_path)
+                                             timeout=timeout_of(c), private_tmp=True,
+                                             env=self.base_env(directory)), log_path)
         entry["exit_code"] = er.exit
         if er.timed_out:
             entry["timed_out"] = True

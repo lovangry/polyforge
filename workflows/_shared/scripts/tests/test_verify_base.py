@@ -126,7 +126,7 @@ class BaseInjectionTest(unittest.TestCase):
         rec = record_of(os.path.join(self.root, "lint-record"))
         self.assertEqual(rec.get("base"), base, "the {base} placeholder must expand to the run's diff base")
         self.assertEqual(rec.get("env"), base, "PF_VERIFY_BASE must be the run's diff base")
-        self.assertEqual(rec.get("files"), "README.md ", "the gate's diff is this ticket's files only: %r" % rec)
+        self.assertEqual(rec.get("files"), "README.md", "the gate's diff is this ticket's files only: %r" % rec)
 
     def test_the_engine_invocation_carries_the_variable(self) -> None:
         """The engine itself is asked with PF_VERIFY_BASE set to the run's
@@ -187,7 +187,7 @@ class FastChecksBaseTest(GitCase):
         got = record_of(rec)
         self.assertEqual(got.get("base"), base, "the {base} placeholder must expand to the report's base")
         self.assertEqual(got.get("env"), base, "PF_VERIFY_BASE must be the report's base")
-        self.assertEqual(got.get("files"), "README.md ", "the gate's diff is this ticket's files only: %r" % got)
+        self.assertEqual(got.get("files"), "README.md", "the gate's diff is this ticket's files only: %r" % got)
 
 
 if __name__ == "__main__":
