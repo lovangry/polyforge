@@ -291,6 +291,9 @@ class UnitRunState:
     crashed: bool = False
     # not_rerun: it failed and its re-run never started
     not_rerun: bool = False
+    # dedup_of: the check whose identical run's conclusion this state
+    # reuses ("" = it ran its own argv)
+    dedup_of: str = ""
 
     def status(self) -> str:
         if self.passed and self.flaky:
@@ -327,6 +330,9 @@ class RepoRun:
     runs: List[CmdRun] = field(default_factory=list)
     unit_runs: List[UnitRunState] = field(default_factory=list)
     analysis_runs: List[AnalysisState] = field(default_factory=list)
+    # reused: the runs this repo already made, keyed by (cwd, argv) — an
+    # identical later declaration reuses its conclusion instead of running
+    reused: Dict[Tuple[str, Tuple[str, ...]], UnitRunState] = field(default_factory=dict)
     untracked_before: UntrackedScan = field(default_factory=UntrackedScan)
     untracked_after: UntrackedScan = field(default_factory=UntrackedScan)
     box: Optional[container.Box] = None
@@ -956,8 +962,11 @@ class Verification:
             s.problem = self.prepare_unit_run(s, rr)
             if s.problem:
                 continue
+            if self.reuse_run(rr, s):
+                continue
             self.exec_unit_run(rr, s)
             self.recorded_reruns(rr, s)
+            self.register_run(rr, s)
 
     def run_analysis_runs(self, rr: RepoRun) -> None:
         """The analysis's taken entries of rr: each runs beside the plan,
@@ -973,8 +982,40 @@ class Verification:
             self.prepare_analysis_run(s, rr)
             if s.problem:
                 continue
+            if self.reuse_run(rr, s):
+                continue
             self.exec_unit_run(rr, s)
             self.recorded_reruns(rr, s)
+            self.register_run(rr, s)
+
+    def register_run(self, rr: RepoRun, s: UnitRunState) -> None:
+        """Record s as rr's run of its (cwd, argv), so an identical later
+        declaration can reuse its conclusion instead of running again."""
+        if s.ran:
+            rr.reused[(s.cwd, tuple(s.decl.argv))] = s
+
+    def reuse_run(self, rr: RepoRun, s: UnitRunState) -> bool:
+        """Whether s reuses the conclusion of the run its (cwd, argv)
+        already had in rr (True = it did, and nothing of its own ran): a
+        pass is reused only when that run's log proves s's own marker,
+        while an identical run that failed hands its failure over — a
+        marker the log does not prove leaves s to run itself (never a
+        pass on another run's word)."""
+        prior = rr.reused.get((s.cwd, tuple(s.decl.argv)))
+        if prior is None or not prior.ran:
+            return False
+        if prior.passed and not marker_matches(s.decl.marker, output_lines(prior.log_path)):
+            return False
+        self.copy_run(s, prior)
+        return True
+
+    def copy_run(self, s: UnitRunState, prior: UnitRunState) -> None:
+        """s takes prior's conclusion (runs, exit, log, flaky, why and
+        not_rerun), named as the run it deduplicates."""
+        s.ran, s.runs = True, prior.runs
+        s.exit, s.timed_out, s.log_path = prior.exit, prior.timed_out, prior.log_path
+        s.passed, s.flaky, s.why, s.not_rerun = prior.passed, prior.flaky, prior.why, prior.not_rerun
+        s.dedup_of = prior.decl.check()
 
     def exec_unit_run(self, rr: RepoRun, s: UnitRunState) -> None:
         er = self.exec(rr, list(s.decl.argv), os.path.join(rr.dir, s.cwd), gostr.path_join(rr.cwd_rel, s.cwd),
@@ -1393,8 +1434,12 @@ class Verification:
                 c_status, detail = "fail", "`%s` %s, still failing after %d run(s) (log %s)" % (line, s.why, s.runs, log_ref(s.log_path))
                 if s.crashed:
                     detail += "; " + BROWSER_CRASH_NOTE
+        if s.dedup_of:
+            detail += "; the same run as `%s`" % s.dedup_of
         detail = cap_text(detail)
         c = check(name, c_status, detail)
+        if s.dedup_of:
+            c["dedup_of"] = s.dedup_of
         unit = omit_empty({"repo": d.repo, "check": name, "kind": kind, "name": d.id, "status": status,
                            "protected": True, "marker": cap_text(d.marker), "detail": detail,
                            "failure": failure_of(s.crashed) if status != "pass" else "", "not_rerun": s.not_rerun},
@@ -1409,6 +1454,8 @@ class Verification:
         if exit_code is not None:
             rec["exit_code"] = exit_code
         rec["runs"] = s.runs
+        if s.dedup_of:
+            rec["dedup_of"] = s.dedup_of
         if log:
             rec["log"] = log
         if detail:
