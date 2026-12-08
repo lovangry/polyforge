@@ -357,6 +357,28 @@ a listed test that does not exist fails its check naming it, and the
 entries past the cap are cut in listed order and named in the result. (The
 daemon's `verify` action, which ran the same bar in-process after fetching
 and merging the default branch itself, left with the daemon actions.)
+The bar runs no command twice (polyforge#51): a command whose repo, cwd and
+argv are byte-identical to an earlier one's is executed once, the first
+run's log, verdict and units serving every check of the group — each
+later one carrying `dedup_of` naming the first's check id (the original
+check ids all stay in the result). A change-analysis supplement entry
+whose every file a `--unit-runs` run covered does not run either: it
+carries `dedup_of` naming that unit run and its verdict; the remaining
+vitest-shaped supplement entries with the same non-file argv merge into
+one call — check id `analysis:merged(<k>)`, its argv the group's prefix
+and the sorted union of the files no unit run covered — and every check
+riding the merged call keeps its own id with `merged_into` naming it,
+judged over the merged call's log; a merged call that fails fails every
+check riding it, and a riding entry whose marker the merged log leaves
+unproven is failed, never re-run. Every host command of the bar — the
+engine invocation included — carries `PF_VERIFY_BASE` in its environment:
+the repo's diff base (`merge-base HEAD origin/<default>`), the same base
+a conf command's `{base}` words show expanded
+(docs/reference/config.md, ".polyforge/verify-scope.conf") — so a
+diff-based gate names this diff's own files; a repo verified in its
+container keeps the container's allowlisted environment, and the
+`{base}` placeholder is that route: the engine's report hands the base to
+the command string itself.
 For each touched repo it asks the
 scope engine (`--engine`, default the shared tree's
 `$PF_SHARED_DIR/scripts/verify-scope`) for its plan and runs the WHOLE

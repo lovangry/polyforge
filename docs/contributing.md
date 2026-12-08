@@ -543,6 +543,14 @@ items that merged.
   a `check_requires_cmd` item absent — a bare name looked up on `PATH`, a name
   containing `/` resolved against the repository root) is skipped with a
   stderr notice naming them, and `check_timeout` is reported, not enforced.
+  Each `{base}` word of a command value is the resolved diff base —
+  `--base`'s commit, else the default branch's merge-base — wherever a
+  command is shown or run: the JSON report's `cmd` strings, the line
+  report and `--run`'s execution alike (polyforge#51); and every `--run`
+  command carries the same base as `PF_VERIFY_BASE` in its environment, so
+  a diff-based gate (`lint-diff`) names this diff's own files, never the
+  branch default's whole diff. A tree with no resolved base keeps the word
+  as written and sets no variable.
   The commands' output goes to stderr so stdout stays the report. That is
   for humans; the mechanical bar never uses it.
 - **`--since` (has the upstream touched this change?).** `--since <rev>`,
