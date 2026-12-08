@@ -1674,12 +1674,13 @@ class Verification:
         else:
             exit_code = s.exit
             log = self.rel(s.log_path)
+            log_note = log_ref(s.log_path) if s.log_path else "no log of its own"
             if s.flaky:
-                detail = "`%s` passed on re-run %d (log %s)" % (line, s.runs, log_ref(s.log_path))
+                detail = "`%s` passed on re-run %d (log %s)" % (line, s.runs, log_note)
             elif s.passed:
-                detail = "`%s` exit 0 (log %s)" % (line, log_ref(s.log_path))
+                detail = "`%s` exit 0 (log %s)" % (line, log_note)
             else:
-                c_status, detail = "fail", "`%s` %s, still failing after %d run(s) (log %s)" % (line, s.why, s.runs, log_ref(s.log_path))
+                c_status, detail = "fail", "`%s` %s, still failing after %d run(s) (log %s)" % (line, s.why, s.runs, log_note)
                 if s.crashed:
                     detail += "; " + BROWSER_CRASH_NOTE
         if s.dedup_of:
