@@ -444,6 +444,21 @@ func queuedSubmit(wi string, placement *submitPlacement, reason string) submitRe
 // ---------------------------------------------------------------------------
 // resume-paused: the live-holder continuation (wi_seWTgHeKtaa8).
 
+// restoreCleanPause re-sets the operator pause flag a resume's hub-side
+// effect cleared (polyforge#52): the daemon refused the in-place resume, so
+// the record must stay paused AND un-resumable-by-restart, exactly as the
+// operator left it. Answers whether the flag is back.
+func (d *Daemon) restoreCleanPause(wi string) bool {
+	if d.hub == nil {
+		return false
+	}
+	if err := d.hub.Do("PATCH", "/api/v1/work-items/"+wi, map[string]any{"clean_pause": true}, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "daemon: %s: the resume was refused for want of a spawn slot, but the operator pause flag could not be set back (%v): the next start resumes it\n", wi, err)
+		return false
+	}
+	return true
+}
+
 // resumePausedRoute serves POST /jobs/{id}/resume-paused — the
 // live-holder half of the operator's `pf resume` on a work item this
 // daemon holds PAUSED. The CLI has already PATCHed clean_pause=false at
@@ -485,9 +500,21 @@ func (d *Daemon) resumePausedRoute(w http.ResponseWriter, r *http.Request) {
 	// live jobs plus the claims under way; a paused record is not live, so
 	// its slot is free only if the cap has room.
 	if d.q.FreeSlots() <= 0 {
-		writeErrOf(w, &api.Error{Code: api.ErrDaemonConflict, Detail: fmt.Sprintf(
+		// the CLI cleared the operator pause at the hub before asking here
+		// (its hub-side effect), so a refusal owes that flag back: left
+		// cleared, the record is resumed by the next daemon start — past
+		// the cap this refusal just kept (polyforge#52).
+		restored := d.restoreCleanPause(canonical)
+		detail := fmt.Sprintf(
 			"%s: no spawn slot is free (%d/%d — the runs this daemon holds plus the claims under way); a resume starts a run, so it waits for one: let a run finish, or pause one and resume it after this one, then retry",
-			canonical, d.q.Busy(), d.q.MaxConcurrent())})
+			canonical, d.q.Busy(), d.q.MaxConcurrent())
+		if restored {
+			detail += "; nothing was resumed and the operator pause is back where it was, so the work item stays paused and resumable"
+		} else {
+			detail += "; the operator pause could not be set back, so the next daemon start resumes it instead"
+		}
+		extra, _ := json.Marshal(map[string]any{"clean_pause_restored": restored})
+		writeErrOf(w, &api.Error{Code: api.ErrDaemonConflict, Detail: detail, Extra: extra})
 		return
 	}
 	// the pause close released the job's observe monitor; the resumed

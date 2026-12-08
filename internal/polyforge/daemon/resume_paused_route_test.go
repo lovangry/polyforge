@@ -212,6 +212,20 @@ func TestResumePausedRouteRefusesWhenEverySlotIsTaken(t *testing.T) {
 	if n := td.q.Busy(); n != 1 {
 		t.Fatalf("the live run must hold the only slot, busy = %d", n)
 	}
+	// the refusal owes the operator pause back (the CLI cleared it before
+	// asking): script the hub's PATCH so the write is assertable
+	td.hub.mu.Lock()
+	td.hub.memDo = func(method, path string, body, out any) error {
+		if method != "PATCH" || !strings.HasPrefix(path, "/api/v1/work-items/") {
+			return &api.Error{Code: api.ErrDaemonInternal, Detail: "fakeHub: unscripted Do"}
+		}
+		td.hub.mu.Lock()
+		td.hub.cleanPauseCleared = false
+		td.hub.mu.Unlock()
+		return nil
+	}
+	td.hub.mu.Unlock()
+
 	spawns := td.spawner.callCount()
 	attaches := attachCount(td.hub)
 	_, err := td.client.ResumePaused("wi_paused")
@@ -221,6 +235,15 @@ func TestResumePausedRouteRefusesWhenEverySlotIsTaken(t *testing.T) {
 	}
 	if !strings.Contains(ae.Detail, "1/1") {
 		t.Fatalf("the refusal must name the cap, got %q", ae.Detail)
+	}
+	if !strings.Contains(ae.Detail, "back where it was") {
+		t.Fatalf("a refusal that put the pause flag back must say so, got %q", ae.Detail)
+	}
+	td.hub.mu.Lock()
+	stillCleared := td.hub.cleanPauseCleared
+	td.hub.mu.Unlock()
+	if stillCleared {
+		t.Fatalf("the refused resume must leave clean_pause set, or the next start resumes past the cap")
 	}
 	if td.spawner.callCount() != spawns || attachCount(td.hub) != attaches {
 		t.Fatalf("nothing may be attached or spawned with every slot taken")

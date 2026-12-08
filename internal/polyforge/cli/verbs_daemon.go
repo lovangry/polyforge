@@ -575,6 +575,23 @@ var cmdResume = &Command{
 // project maintainer / admin against the caller, and the daemon's machine
 // key is not that caller. Only then does the local daemon claim and start
 // the WI.
+// cleanPauseRestored reads a refusal's extra: some refusals put back the
+// operator pause flag the resume's hub-side effect cleared (a resume with no
+// spawn slot, polyforge#52), and the answer's copy must not claim the flag
+// is cleared then.
+func cleanPauseRestored(extra json.RawMessage) (bool, bool) {
+	if len(extra) == 0 {
+		return false, false
+	}
+	var e struct {
+		CleanPauseRestored bool `json:"clean_pause_restored"`
+	}
+	if err := json.Unmarshal(extra, &e); err != nil {
+		return false, false
+	}
+	return e.CleanPauseRestored, true
+}
+
 func resumeBlockedWorkItem(ctx *Context, wiID, name string, wi *api.WorkItem, acceptLostWork bool) error {
 	door, err := ctx.aihub().ResumeBlockedWorkItemWith(wiID, api.ResumeBlockedRequest{AcceptLostWork: acceptLostWork})
 	if err != nil {
