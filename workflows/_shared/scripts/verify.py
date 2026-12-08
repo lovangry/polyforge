@@ -403,15 +403,17 @@ def log_ref(log_path: str) -> str:
     return os.path.basename(os.path.dirname(log_path)) + "/" + os.path.basename(log_path)
 
 
-NAME_SEGMENTS = re.compile(r"::|[./]")
+NAME_SEGMENTS = re.compile(r"::| > |[./]")
 
 
 def name_segments(name: str) -> Optional[List[str]]:
     """The name's segments when it is qualified — two or more non-empty
-    parts joined by ``.`` (a class and its method), ``::`` or ``/`` (a
-    nested name): the parts sit on separate lines of the source, so the
-    joined name is judged part by part. None when the name carries no
-    separator (or no non-empty part besides one): the verbatim rule."""
+    parts joined by ``.`` (a class and its method), ``::``, ``/`` (a
+    nested name) or `` > `` (a test runner's describe-and-title output,
+    vitest's ``describe > it``): the parts sit on separate lines of the
+    source, so the joined name is judged part by part. None when the name
+    carries no separator (or no non-empty part besides one): the verbatim
+    rule."""
     parts = [p for p in NAME_SEGMENTS.split(name) if p != ""]
     return parts if len(parts) > 1 else None
 

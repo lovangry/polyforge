@@ -3,9 +3,10 @@
 and the analysis's tests run beside it — the union is add-only — under the
 analysis's supplement cap (the first entries in listed order, the rest cut
 and named), and an entry whose file is not at HEAD or whose name is not in
-the file fails its check naming it — a `.`-, `::`- or `/`-joined name
-exists when every one of its segments is in the file, and the missing
-segment is named. A missing or malformed analysis file is the
+the file fails its check naming it — a `.`-, `::`-, `/`- or ` > `-joined
+name exists when every one of its segments is in the file (the last being
+a test runner's `describe > it` output), and the missing segment is named.
+A missing or malformed analysis file is the
 invocation's (exit 2)."""
 
 import json
@@ -200,10 +201,11 @@ class AnalysisTest(unittest.TestCase):
         path = analysis_file(fx, {"tests": [
             entry("app", "tests/test_a.py", name="BuildCase.test_no_such"),
             entry("app", "tests/test_a.py", name="NoSuchCase.test_ok", id="a2"),
+            entry("app", "tests/test_a.py", name="BuildCase > test_no_such", id="a3"),
         ]})
         r = self.run_analysis(fx, eng, path)
         self.assertEqual(r.exit, 1, r.result.get("summary"))
-        for id_, seg in (("a1", "test_no_such"), ("a2", "NoSuchCase")):
+        for id_, seg in (("a1", "test_no_such"), ("a2", "NoSuchCase"), ("a3", "test_no_such")):
             a = r.check("app:analysis:" + id_)
             self.assertEqual(a["status"], "fail", a)
             self.assertIn("its name segment", a.get("detail", ""), a)
@@ -218,10 +220,11 @@ class AnalysisTest(unittest.TestCase):
             entry("app", "tests/test_a.py", name="BuildCase.test_ok"),
             entry("app", "tests/test_a.py", name="BuildCase::test_ok", id="a2"),
             entry("app", "tests/test_a.py", name="BuildCase/test_ok", id="a3"),
+            entry("app", "tests/test_a.py", name="BuildCase > test_ok", id="a4"),
         ]})
         r = self.run_analysis(fx, eng, path)
         self.assertEqual(r.exit, 0, r.result.get("summary"))
-        for i in (1, 2, 3):
+        for i in (1, 2, 3, 4):
             a = r.check("app:analysis:a%d" % i)
             self.assertEqual(a["status"], "pass", a)
 
