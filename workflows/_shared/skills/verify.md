@@ -56,7 +56,9 @@ call, and a pass is the command's, not yours.
    listed tests run beside the engine's plan, add-only, under its supplement cap — a listed
    test that does not exist fails its check naming it; no check runs twice: same-repo
    commands with byte-identical argv run once, the later ones carrying `dedup_of` naming
-   the first and reusing its verdict, and a listed test whose files a unit run already
+   the first and reusing its verdict — a pass only when that run's log proves the later
+   check's own marker (never a pass on another run's word; one it does not prove runs
+   itself, a failed identical run hands its failure over) — and a listed test whose files a unit run already
    covered is judged from that unit run (`dedup_of`), while the remaining vitest-shaped
    listed tests with the same argv merge into one `analysis:merged(<k>)` call (the sorted
    union of their files), every riding check keeping its id with `merged_into`; every

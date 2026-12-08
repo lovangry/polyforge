@@ -361,7 +361,11 @@ The bar runs no command twice (polyforge#51): a command whose repo, cwd and
 argv are byte-identical to an earlier one's is executed once, the first
 run's log, verdict and units serving every check of the group — each
 later one carrying `dedup_of` naming the first's check id (the original
-check ids all stay in the result). A change-analysis supplement entry
+check ids all stay in the result). The reuse is conditional: a passing
+first run is reused only when its log proves the later check's own
+marker (never a pass on another run's word) — a marker it does not prove
+has the later check run itself, while a failed identical run hands its
+failure over (a red is never re-run away). A change-analysis supplement entry
 whose every file a `--unit-runs` run covered does not run either: it
 carries `dedup_of` naming that unit run and its verdict; the remaining
 vitest-shaped supplement entries with the same non-file argv merge into
