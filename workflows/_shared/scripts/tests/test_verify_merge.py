@@ -250,6 +250,21 @@ class MergeTest(unittest.TestCase):
         self.assertIn("NOPE", a2.get("detail", ""), a2)
         self.assertEqual(r.check("app:analysis:merged(2)")["status"], "fail")
 
+    def test_a_covered_entrys_unproven_marker_red_names_no_log_of_its_own(self) -> None:
+        """A fully covered entry whose marker no covering log shows is the
+        entry's own red — and its detail names no log, since nothing of
+        its own ran (r1#7: the detail used to render `(log /)`."""
+        fx, eng = merged_fixture(self.root)
+        units = units_file(self.root, [unit("u1", vitest_argv(ONE))])
+        path = analysis_file(fx, {"tests": [a_entry("a1", vitest_argv(ONE), marker="^NO-SUCH-MARKER$")]})
+        r = self.run_case(fx, eng, units, path)
+        self.assertNotEqual(r.exit, 0, r.result.get("summary"))
+        self.assertEqual(executions(self.count), 1, "the unit run and nothing else")
+        c = r.check("app:analysis:a1")
+        self.assertEqual(c["status"], "fail", c)
+        self.assertIn("never showed it", c["detail"], c["detail"])
+        self.assertNotIn("(log /)", c["detail"], c["detail"])
+
     def test_a_single_entry_with_no_coverage_judges_as_before(self) -> None:
         """One entry whose whole file list survives is its own check, run
         as written — no merged call, no dedup_of."""
