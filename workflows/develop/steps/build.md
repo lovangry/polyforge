@@ -85,7 +85,10 @@ says — the run exactly as it ran red and green, and its marker. A unit is not 
 the written check has passed it: `"$PF_PYTHON" "$PF_SHARED_DIR/scripts/fast_checks.py"
 --check-units artifacts/build/units.json --unit <id> --json --out artifacts/build/units-check.json`
 right after adding it (verification's own rules: a red names the unit, its marker and the
-closest output line — fix the record and re-check).
+closest output line — fix the record and re-check). Once `change-analysis.json` is written,
+run that whole-file check once more without `--unit`: it also judges every listed supplement
+whose exact argv a unit run already executed — its marker must show in that run's own output,
+so a marker that run never prints is red here, not in verification.
 
 Three rules hold over the whole session, the close included, each command alike. A command's
 result already in hand on one tree (the same tree hash) is not re-run: a bare commit changes no

@@ -119,7 +119,12 @@ record exactly what ran.
    output by `verify.py`'s own rules (`pfstep/unitruns`: the one implementation, never a second
    copy). A red names the unit, its marker and the closest output line: fix the record (the
    marker, or the recorded run) and re-check; at the close (3c) run the same command over the
-   whole file with no `--unit`.
+   whole file with no `--unit`. Once `artifacts/build/change-analysis.json` is written, run that
+   whole-file command again without `--unit`: it also judges every listed supplement whose exact
+   argv one of those unit runs already executed — the supplement's marker must show in that run's
+   own output, and one that does not is red here with the closest output line, instead of in
+   verification, whose FAIL would rewind the lane and pay this build and the whole verification
+   again. A supplement no unit run covered is left to verification.
 4. **Coverage stays in the plan.** `artifacts/plan.md`'s `## Coverage` is the table review
    and publish read — one row per criterion of the judged list, every id once:
    `| AC | kind | ref |`, kind `test` (ref `<repo>/<test file>: <test name>`), `existing`

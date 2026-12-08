@@ -1090,7 +1090,16 @@ full reference.
   suffixed output line — is red on the spot, the result naming the unit,
   its marker and the closest output line. An empty `units.json` is accepted only with a sibling `change-analysis.json` declaring valid `baseline_complete` with integer `ac`, non-empty bounded justification, non-empty criteria, and existing impl/tests paths; its summary is `baseline complete: N criteria, 0 units`, and it is mutually exclusive with non-empty units or `pre_existing_red`. Details: `units_file, units[{id,
   check, repo, cwd, argv, marker, passed, why, exit_code, log,
-  closest_line}]`. Exit 0: every checked unit passed; 1: a unit is red;
+  closest_line}]`. Once the check's `units.json` lies beside a
+  `change-analysis.json`, every listed supplement whose exact `argv` a
+  checked unit run already executed is judged too: its marker must appear
+  in that run's own output, and one that does not is red — naming
+  `change-analysis <id>` and the closest output line — so a marker the run
+  never prints fails at build instead of in verification, whose FAIL
+  rewinds the lane. A supplement no unit run covered is left to
+  verification. Those entries land in `details.analysis[{id, argv, marker,
+  unit_log, passed, why, closest_line}]`.
+  Exit 0: every checked unit passed; 1: a unit or a judged supplement is red;
   2: not judged (an unusable units.json, `--unit` naming no unit, a file
   naming no unit).
 

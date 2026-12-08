@@ -300,6 +300,45 @@ class CheckUnitsTest(FastChecksCase):
                 self.assertIn(expected, res["_stderr"])
 
 
+    def analysis_tests(self, entries: List[Dict[str, Any]]) -> str:
+        p = os.path.join(self.capsule, "artifacts", "build", "change-analysis.json")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"changed": [], "uncovered": {}, "tests": entries}, f)
+        return p
+
+    def listed(self, id: str, marker: str, argv: List[str]) -> Dict[str, Any]:
+        return {"id": id, "repo": "app", "file": "app/app_test.go", "cwd": ".",
+                "argv": argv, "marker": marker, "why": "pins the change"}
+
+    def test_the_analysis_marker_its_covering_run_never_showed_is_red_here(self) -> None:
+        """A supplement marker its own covering run never
+        showed fails verification — judged at build, where the marker is
+        chosen, instead of after a rewind that redoes build and the whole
+        verification."""
+        argv = ["sh", "-c", "echo hello"]
+        self.analysis_tests([self.listed("a1", "^goodbye$", argv)])
+        code, res = self.run_units([self.unit("u1", "^hello$", argv)])
+        self.assertEqual(code, 1, res)
+        self.assertIn("change-analysis a1", res["summary"])
+        self.assertIn("no line of the unit run covering it", res["summary"])
+        self.assertIn("hello", res["summary"])
+        self.assertFalse(res["details"]["analysis"][0]["passed"])
+
+    def test_an_analysis_marker_its_own_run_shows_stays_green(self) -> None:
+        argv = ["sh", "-c", "echo hello"]
+        self.analysis_tests([self.listed("a1", "^hello$", argv)])
+        code, res = self.run_units([self.unit("u1", "^hello$", argv)])
+        self.assertEqual(code, 0, res)
+        self.assertTrue(res["details"]["analysis"][0]["passed"])
+        self.assertIn("1 unit(s) checked, every marker matched", res["summary"])
+
+    def test_an_analysis_entry_no_unit_ran_is_left_to_verification(self) -> None:
+        self.analysis_tests([self.listed("a1", "^nothing$", ["sh", "-c", "echo other"])])
+        code, res = self.run_units([self.unit("u1", "^hello$", ["sh", "-c", "echo hello"])])
+        self.assertEqual(code, 0, res)
+        self.assertEqual(res["details"]["analysis"], [])
+
     def test_the_23_marker_is_red_with_the_closest_line(self) -> None:
         code, res = self.run_units([
             self.unit("u1", MARKER_23, ["sh", "-c", "echo 'a plain unrelated output line'; echo '%s'" % LINE_23]),

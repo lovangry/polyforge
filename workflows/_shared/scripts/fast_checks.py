@@ -58,6 +58,15 @@ anchored ``$`` against a line carrying a suffix — is red on the spot, and
 the result's ``details.units[]`` names the unit, its marker and (on a
 mismatch) the closest output line, so build fixes the record before review
 or verification ever reads it. ``--unit <id>`` checks only that unit.
+
+Beside that, once a sibling ``change-analysis.json`` exists, the listed
+supplements whose exact ``argv`` a checked unit run already executed are
+judged by the same rules against that run's own output: a supplement whose
+marker the covering run never showed is red here, naming
+``change-analysis <id>`` and the closest output line, so the marker is
+fixed at build instead of failing verification and rewinding the lane.
+A supplement no unit run covered is left to verification, which runs it
+itself. Its entries are ``details.analysis[]``.
 The result carries the repo HEADs the units ran at.
 
 Exit 0: every command that ran exited 0 (skips cost nothing), or every
@@ -189,7 +198,7 @@ class UnitCheck:
         self.log_dir = log_dir
         self.r = r
         self.seq = 0
-        self.details: Dict[str, Any] = {"units": []}
+        self.details: Dict[str, Any] = {"units": [], "analysis": []}
 
     def prepare(self, d: UnitRunDecl) -> Tuple[Optional[str], Optional[str]]:
         """Why d cannot run as written ("" = it can): (the directory to run
@@ -244,7 +253,48 @@ class UnitCheck:
             entry["why"] = ""
         return entry
 
-    def run(self, decls: List[UnitRunDecl]) -> int:
+    def check_analysis_markers(self, analysis_path: str) -> List[Dict[str, Any]]:
+        """The listed supplements whose exact argv a unit run here already
+        executed, judged by that run's own output. A marker
+        this run's output does not show is one verification would fail —
+        but only after the build and the whole verification had been paid
+        for, and a FAIL verdict rewinds the workflow to build, redoing both.
+        Judging it here turns that rewind into a line at the step that chose
+        the marker, with the closest output line to fix it by.
+
+        Only an exact argv match is judged: a marker chosen for a run this
+        step never made is verification's own business, and an entry whose
+        run already passed its marker is green.
+        """
+        ran: List[Tuple[List[str], str]] = []
+        for u in self.details["units"]:
+            if u.get("passed") and u.get("log"):
+                ran.append((list(u.get("argv") or []), os.path.join(self.capsule, u["log"])))
+        if not ran or not analysis_path:
+            return []
+        try:
+            analysis = read_analysis(analysis_path)
+        except ValueError:
+            return []
+        out: List[Dict[str, Any]] = []
+        for d in analysis.decls:
+            log = next((p for argv, p in ran if argv == list(d.argv)), "")
+            if not log:
+                continue
+            lines = output_lines(log)
+            ok = marker_matches(d.marker, lines)
+            entry: Dict[str, Any] = {"id": d.id, "argv": list(d.argv), "marker": d.marker,
+                                     "unit_log": self.r.rel(log), "passed": ok}
+            if ok:
+                entry["why"] = ""
+            else:
+                entry["why"] = ("its marker `%s` shows in no line of the unit run covering it (%s): verification"
+                                " would fail this entry and rewind the workflow to build" % (d.marker, entry["unit_log"]))
+                entry["closest_line"] = closest_line(d.marker, lines)
+            out.append(entry)
+        return out
+
+    def run(self, decls: List[UnitRunDecl], analysis_path: str = "") -> int:
         for d in decls:
             self.inv.say("%s: %s" % (d.check(), " ".join(d.argv)))
             clone = os.path.join(self.capsule, "repos", d.repo)
@@ -255,6 +305,7 @@ class UnitCheck:
                 except git.GitError:
                     pass
             self.details["units"].append(self.check(d))
+        self.details["analysis"] = self.check_analysis_markers(analysis_path)
         red = [u for u in self.details["units"] if not u["passed"]]
         if red:
             u = red[0]
@@ -262,6 +313,15 @@ class UnitCheck:
                                              (" (closest output line: %s)" % u["closest_line"]) if u.get("closest_line") else "")
             if len(red) > 1:
                 self.inv.summary += "; %d unit(s) red in all" % len(red)
+            return 1
+        analysis_red = [e for e in self.details["analysis"] if not e["passed"]]
+        if analysis_red:
+            e = analysis_red[0]
+            self.inv.summary = "change-analysis %s: %s%s" % (
+                e["id"], e["why"],
+                (" (closest output line: %s)" % e["closest_line"]) if e.get("closest_line") else "")
+            if len(analysis_red) > 1:
+                self.inv.summary += "; %d change-analysis entries red in all" % len(analysis_red)
             return 1
         self.inv.summary = "%d unit(s) checked, every marker matched" % len(self.details["units"])
         return 0
@@ -482,7 +542,7 @@ def run(inv: Invocation) -> int:
         uc.details["units_file"] = a.check_units
         inv.details = uc.details
         try:
-            return uc.run(decls)
+            return uc.run(decls, analysis_path)
         except (KeyboardInterrupt, runner.Interrupted):
             inv.summary = "interrupted (context canceled): nothing is proven"
             return 2

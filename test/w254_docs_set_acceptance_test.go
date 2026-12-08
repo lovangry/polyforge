@@ -460,13 +460,14 @@ func TestW254QuickstartsMovedIntact(t *testing.T) {
 // - the v0.2.1 section appended with a wedged run holding no spawn slot (a live job with no event, transcript or capsule-journal write for twenty minutes is charged to no concurrency slot: supervision judges only dispatches that announced a step_started, so a run wedged between the claim and that announcement pinned a slot until a restart and took the whole budget)
 // - the v0.2.1 section appended with a stalled row reading the work clock (the status row drops agentPID == 0, true for every live dispatch under the v2 bridge handle, and reads the time since the dispatch's newest work-class signal — the same clock as the supervisor's rule 0 — so a step that keeps writing keeps reading running; presentation only, and a pending question or closing state keeps its own name)
 // - the v0.2.1 section appended with an operator resume with no free slot taking the queue (a paused work item's resume with the cap full answers resumed+deferred/queued instead of DAEMON-409: the cleared clean_pause stands, the paused record holds no slot, and the dispatcher continues it in place through the live-holder door's own recovery continuation when one frees; the refusal copy and its clean_pause_restored extra retire with the refusal)
+// - the v0.2.1 section appended with a build-time supplement marker check (fast_checks.py --check-units judges the change-analysis.json supplements whose exact argv a unit run already executed against that run's own output and names the closest line; an entry no run covered is left to verification, so a marker the reporter never prints fails at build instead of after a rewind)
 // upgrade-sections:end
 // The file is only routed to, from the install ops page and the README
 // landing page.
 func TestW254UpgradeByteIdentical(t *testing.T) {
 	raw := []byte(w254Read(t, "docs/upgrade.md"))
 	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != "3761267bb7225dc7ab2aca12f75ef96be5de4259a3c53f3306e28f7af9ecd16d" {
+	if got := hex.EncodeToString(sum[:]); got != "e1b366b21e362469886f23cf02c386a11f0f0f3a7c02f3b0e080e3f92f36db2b" {
 		t.Fatalf("docs/upgrade.md must stay byte-identical (only routed to, never rewritten): sha256 %s != the pinned pre-move sha256", got)
 	}
 	// the list beside the pin: one whole `// - ` line per appended section
