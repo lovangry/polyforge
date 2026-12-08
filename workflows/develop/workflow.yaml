@@ -21,7 +21,11 @@ steps:
     on_fail: { target: build }
     skill: review
     resources: { admission: heavy }
-    budget: { wall_minutes: 30, tool_minutes: 20 }
+    # 60/45 (raised from 30/20 on 2026-12-03): the review of a 19-unit
+    # change replays every unit red at its own test commit — install plus
+    # vitest per unit — and measured 34 minutes on this host; the 20-minute
+    # tool window killed that review three times (cpm-for-legal#732).
+    budget: { wall_minutes: 60, tool_minutes: 45 }
     vars:
       rework_step: build
       scope_source: the work item's acceptance criteria (or the plan's owner-confirmed `## Acceptance` list)
