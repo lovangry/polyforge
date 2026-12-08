@@ -294,6 +294,9 @@ class UnitRunState:
     # dedup_of: the check whose identical run's conclusion this state
     # reuses ("" = it ran its own argv)
     dedup_of: str = ""
+    # merged_into: the merged supplement call that ran this state's own
+    # files ("" = no merged call ran for it)
+    merged_into: str = ""
 
     def status(self) -> str:
         if self.passed and self.flaky:
@@ -306,9 +309,41 @@ class UnitRunState:
 @dataclass
 class AnalysisState(UnitRunState):
     """One listed test's supplement run: the same run, marker and flaky
-    policy as a unit run, on the analysis's own declaration."""
+    policy as a unit run, on the analysis's own declaration — plus what
+    the merged supplement calls made of it: its own test-file words, the
+    checks that already ran them and the merged call that ran the rest."""
 
     decl: AnalysisDecl  # type: ignore[assignment]
+    files: List[str] = field(default_factory=list)  # its argv's test files, repo-relative
+    covered_by: List[str] = field(default_factory=list)  # the checks that ran them
+
+
+@dataclass
+class MergedDecl:
+    """A merged supplement call's own declaration: the analysis entry
+    shape with an id naming how many entries the call runs for. A merged
+    call carries no marker of its own — its exit and the entries' own
+    markers judge it."""
+
+    repo: str
+    id: str
+    cwd: str
+    argv: List[str] = field(default_factory=list)
+    marker: str = ""
+
+    def check(self) -> str:
+        return self.repo + ":analysis:" + self.id
+
+
+@dataclass
+class MergedState(UnitRunState):
+    """One merged supplement call: the vitest-shaped entries of one
+    (cwd, argv prefix) group in one execution, over the union of their
+    test files minus what the unit runs already covered."""
+
+    decl: MergedDecl  # type: ignore[assignment]
+    members: List[AnalysisState] = field(default_factory=list)
+    files: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -330,6 +365,7 @@ class RepoRun:
     runs: List[CmdRun] = field(default_factory=list)
     unit_runs: List[UnitRunState] = field(default_factory=list)
     analysis_runs: List[AnalysisState] = field(default_factory=list)
+    merged_runs: List[MergedState] = field(default_factory=list)
     # reused: the runs this repo already made, keyed by (cwd, argv) — an
     # identical later declaration reuses its conclusion instead of running
     reused: Dict[Tuple[str, Tuple[str, ...]], UnitRunState] = field(default_factory=dict)
@@ -375,6 +411,32 @@ def name_segments(name: str) -> Optional[List[str]]:
     separator (or no non-empty part besides one): the verbatim rule."""
     parts = [p for p in NAME_SEGMENTS.split(name) if p != ""]
     return parts if len(parts) > 1 else None
+
+
+def split_test_files(argv: Sequence[str], cwd: str, tracked: Set[str],
+                      globs: Sequence[str]) -> Tuple[List[str], List[str]]:
+    """argv split into (its test-file words, repo-relative and in order,
+    and its other words, in order): a word counts as a file when it
+    names a tracked test file and does not follow a flag word (a flag's
+    value never leaves the prefix)."""
+    files: List[str] = []
+    other: List[str] = []
+    prev = ""
+    for w in argv:
+        rel = gostr.path_clean(gostr.path_join(cwd, w))
+        if (not w.startswith("-") and not prev.startswith("-") and rel in tracked
+                and is_test_file(rel, globs)):
+            files.append(rel)
+        else:
+            other.append(w)
+        prev = w
+    return files, other
+
+
+def vitest_shaped(argv: Sequence[str]) -> bool:
+    """Whether argv runs vitest (a word named vitest: the runner itself,
+    under npx or node_modules/.bin)."""
+    return any(os.path.basename(w) == "vitest" for w in argv)
 
 
 def is_test_file(p: str, globs: Sequence[str]) -> bool:
@@ -971,9 +1033,24 @@ class Verification:
     def run_analysis_runs(self, rr: RepoRun) -> None:
         """The analysis's taken entries of rr: each runs beside the plan,
         one check per entry, the same marker and flaky policy as a unit
-        run."""
+        run. The vitest-shaped entries of one (cwd, prefix) group merge
+        into one call over the union of their test files minus what the
+        unit runs already covered (polyforge#51); each entry keeps its
+        own check — riding the merged call, reusing a covering run's
+        conclusion, or running its own argv when nothing else ran its
+        files."""
         if rr.merge is None:
             return
+        report = rr.plan.report if rr.plan is not None else None
+        globs = list(report.test_glob) if report is not None else []
+        tracked = self.tracked_files(rr)
+        # cover: the test files a run of this repo already executed, and
+        # the checks that executed them
+        cover: Dict[str, List[UnitRunState]] = {}
+        for st in rr.unit_runs:
+            if st.ran:
+                self.add_cover(cover, st, tracked, globs)
+        groups: Dict[Tuple[str, Tuple[str, ...]], List[AnalysisState]] = {}
         for d in self.analysis_taken:
             if d.repo != rr.name:
                 continue
@@ -982,11 +1059,144 @@ class Verification:
             self.prepare_analysis_run(s, rr)
             if s.problem:
                 continue
-            if self.reuse_run(rr, s):
+            s.files, other = split_test_files(d.argv, s.cwd, tracked, globs)
+            if not vitest_shaped(d.argv) or not s.files:
+                # not a mergeable supplement: its own run, as before
+                if self.reuse_run(rr, s):
+                    continue
+                self.exec_unit_run(rr, s)
+                self.recorded_reruns(rr, s)
+                self.register_run(rr, s)
+                self.add_cover(cover, s, tracked, globs)
                 continue
+            groups.setdefault((s.cwd, tuple(other)), []).append(s)
+        for (cwd, prefix), members in groups.items():
+            self.run_merged_group(rr, cwd, list(prefix), members, cover, tracked, globs)
+
+    def add_cover(self, cover: Dict[str, List[UnitRunState]], s: UnitRunState,
+                  tracked: Set[str], globs: Sequence[str]) -> None:
+        """What s's own execution covered: its argv's test files, run by
+        the check s names."""
+        if not s.ran:
+            return
+        files, _ = split_test_files(s.decl.argv, s.cwd, tracked, globs)
+        for f in files:
+            cover.setdefault(f, []).append(s)
+
+    def tracked_files(self, rr: RepoRun) -> Set[str]:
+        """The files of repos/<rr> tracked at HEAD (the merge's file-word
+        rule works on them)."""
+        try:
+            out = git_quiet(rr.dir, "ls-tree", "-r", "HEAD", "--name-only")
+        except git.GitError:
+            return set()
+        return {ln for ln in out.splitlines() if ln != ""}
+
+    def run_merged_group(self, rr: RepoRun, cwd: str, prefix: List[str], members: List[AnalysisState],
+                         cover: Dict[str, List[UnitRunState]], tracked: Set[str], globs: Sequence[str]) -> None:
+        """One (cwd, prefix) group's merged call: the entries whose files
+        no run covered run as one call over the union of those files,
+        sorted, while an entry a run fully covered reuses that run's
+        conclusion — nothing of its own executes."""
+        pairs: List[Tuple[AnalysisState, List[str], List[UnitRunState]]] = []
+        for s in members:
+            covers: List[UnitRunState] = []
+            for f in s.files:
+                for st in cover.get(f, []):
+                    if st not in covers:
+                        covers.append(st)
+            s.covered_by = [st.decl.check() for st in covers]
+            pairs.append((s, [f for f in s.files if f not in cover], covers))
+        riding = [(s, sv, cov) for (s, sv, cov) in pairs if sv]
+        if not riding:
+            # every entry's files a run already covered: nothing merges
+            for s, _, cov in pairs:
+                self.verdict_of_covered_entry(s, cov)
+            return
+        if len(riding) == 1 and set(riding[0][1]) == set(riding[0][0].files):
+            # one entry whose whole file list survived: its own argv,
+            # run as written under its own id
+            for s, sv, cov in pairs:
+                if not sv:
+                    self.verdict_of_covered_entry(s, cov)
+            s = riding[0][0]
+            if self.reuse_run(rr, s):
+                return
             self.exec_unit_run(rr, s)
             self.recorded_reruns(rr, s)
             self.register_run(rr, s)
+            self.add_cover(cover, s, tracked, globs)
+            return
+        files = sorted({f for (s, sv, _) in pairs for f in sv})
+        ms = MergedState(decl=MergedDecl(repo=rr.name, id="merged(%d)" % len(riding),
+                                         cwd=cwd, argv=prefix + files))
+        ms.cwd = cwd
+        ms.members = [s for (s, sv, cov) in riding]
+        ms.files = files
+        rr.merged_runs.append(ms)
+        self.exec_unit_run(rr, ms)
+        self.recorded_reruns(rr, ms)
+        for s, sv, cov in pairs:
+            if sv:
+                self.verdict_of_merged_member(ms, s, cov)
+            else:
+                self.verdict_of_covered_entry(s, cov)
+        for f in files:
+            cover.setdefault(f, []).append(ms)
+        bad = [s for (s, sv, _) in pairs if sv and not s.passed]
+        if bad:
+            # the call passed its own exit but did not show a member's
+            # marker: it proved less than it was merged for
+            ms.passed = False
+            ms.why = ("exit 0 but the marker of %s was not shown by its output"
+                      % ", ".join("`%s`" % s.decl.id for s in bad))
+
+    def verdict_of_merged_member(self, ms: MergedState, s: AnalysisState, cov: List[UnitRunState]) -> None:
+        """One merged member's verdict: it passes when the merged call and
+        every covering run passed and their logs show its own marker —
+        never a pass on a run that did not show it."""
+        s.merged_into = ms.decl.check()
+        s.ran, s.exit, s.runs = True, ms.exit, ms.runs
+        s.log_path, s.timed_out, s.flaky, s.crashed = ms.log_path, ms.timed_out, ms.flaky, ms.crashed
+        red = [st for st in cov if not st.passed]
+        if red:
+            # a covering run failed: the entry can be no greener than
+            # the run that already ran its files
+            self.copy_run(s, red[0])
+            return
+        lines: List[str] = []
+        for st in cov:
+            lines.extend(output_lines(st.log_path))
+        lines.extend(output_lines(ms.log_path))
+        if ms.passed and marker_matches(s.decl.marker, lines):
+            s.passed, s.why = True, ""
+            return
+        s.passed = False
+        if not ms.passed:
+            s.why = ms.why
+        else:
+            s.why = ("exit 0 but no output line matches its marker `%s`: neither the merged call `%s` nor the"
+                     " runs that covered its files (%s) showed it"
+                     % (s.decl.marker, ms.decl.check(), ", ".join(s.covered_by)))
+
+    def verdict_of_covered_entry(self, s: AnalysisState, cov: List[UnitRunState]) -> None:
+        """A fully covered entry's verdict: it reuses a covering run's
+        conclusion when that run passed and its log shows the marker, a
+        covering run's failure otherwise — and a marker no covering log
+        shows is the entry's own red (its files already ran: the analysis
+        cannot ask for them twice)."""
+        red = [st for st in cov if not st.passed]
+        if red:
+            self.copy_run(s, red[0])
+            return
+        proving = [st for st in cov if marker_matches(s.decl.marker, output_lines(st.log_path))]
+        if proving:
+            self.copy_run(s, proving[0])
+            return
+        s.ran, s.exit, s.runs = True, 0, 1
+        s.passed, s.flaky = False, False
+        s.why = ("exit 0 but no output line matches its marker `%s`: the runs that covered its files (%s) never"
+                 " showed it" % (s.decl.marker, ", ".join(s.covered_by)))
 
     def register_run(self, rr: RepoRun, s: UnitRunState) -> None:
         """Record s as rr's run of its (cwd, argv), so an identical later
@@ -1030,7 +1240,7 @@ class Verification:
             s.passed, s.why = False, "exit %d: killed at its timeout" % er.exit
         elif er.exit != 0:
             s.passed, s.why = False, "exit %d" % er.exit
-        elif not marker_matches(s.decl.marker, output_lines(er.log_path)):
+        elif s.decl.marker and not marker_matches(s.decl.marker, output_lines(er.log_path)):
             s.passed, s.why = False, ("exit 0 but no output line matches its marker `%s`: the run did not show its"
                                       " test passing" % s.decl.marker)
         else:
@@ -1329,6 +1539,12 @@ class Verification:
                     units.append(ur)
                     analysis_runs.append(rec)
                     commands.append(crep)
+                for ms in rr.merged_runs:
+                    c, ur, rec, crep = self.merged_assembly(ms)
+                    checks.append(c)
+                    units.append(ur)
+                    analysis_runs.append(rec)
+                    commands.append(crep)
                 checks.extend(test_file_checks(rr))
                 rep["commands"] = commands
                 reports.append(rep)
@@ -1402,7 +1618,30 @@ class Verification:
 
     def analysis_assembly(self, s: AnalysisState) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
         """One listed test's check, unit, record and command report."""
-        return self.recorded_assembly(s, KIND_ANALYSIS, ORIGIN_ANALYSIS, "analysis", "the analysis entry")
+        c, unit, rec, crep = self.recorded_assembly(s, KIND_ANALYSIS, ORIGIN_ANALYSIS, "analysis", "the analysis entry")
+        if s.files:
+            rec["files"] = list(s.files)
+        if s.covered_by:
+            rec["covered_by"] = list(s.covered_by)
+        return c, unit, rec, crep
+
+    def merged_assembly(self, ms: MergedState) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+        """One merged supplement call's check, unit, record and command
+        report: the entries it ran and their files stay traceable in its
+        detail."""
+        c, unit, rec, crep = self.recorded_assembly(ms, KIND_ANALYSIS, ORIGIN_ANALYSIS,
+                                                    "analysis", "the merged supplement call")
+        ids = ", ".join("`%s`" % m.decl.id for m in ms.members)
+        extra = "; runs %s — %s" % (ids, " ".join(ms.files))
+        if c.get("detail"):
+            c["detail"] = cap_text(c["detail"] + extra)
+            for holder in (unit, rec):
+                if "detail" in holder:
+                    holder["detail"] = c["detail"]
+        rec["merged"] = [m.decl.id for m in ms.members]
+        rec["files"] = list(ms.files)
+        rec["why"] = "one call for %s (their files' union minus what the unit runs covered)" % ids
+        return c, unit, rec, crep
 
     def recorded_assembly(
         self, s: UnitRunState, kind: str, origin: str, crep_name: str, noun: str
@@ -1436,10 +1675,14 @@ class Verification:
                     detail += "; " + BROWSER_CRASH_NOTE
         if s.dedup_of:
             detail += "; the same run as `%s`" % s.dedup_of
+        if s.merged_into:
+            detail += "; merged into `%s`" % s.merged_into
         detail = cap_text(detail)
         c = check(name, c_status, detail)
         if s.dedup_of:
             c["dedup_of"] = s.dedup_of
+        if s.merged_into:
+            c["merged_into"] = s.merged_into
         unit = omit_empty({"repo": d.repo, "check": name, "kind": kind, "name": d.id, "status": status,
                            "protected": True, "marker": cap_text(d.marker), "detail": detail,
                            "failure": failure_of(s.crashed) if status != "pass" else "", "not_rerun": s.not_rerun},
@@ -1456,6 +1699,8 @@ class Verification:
         rec["runs"] = s.runs
         if s.dedup_of:
             rec["dedup_of"] = s.dedup_of
+        if s.merged_into:
+            rec["merged_into"] = s.merged_into
         if log:
             rec["log"] = log
         if detail:
