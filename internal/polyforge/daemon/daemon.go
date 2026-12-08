@@ -408,6 +408,11 @@ type Daemon struct {
 	// (verifyqueue.go): the Host's shared queue, or this
 	// daemon's own; re-evaluated on the dispatch tick.
 	verifyQ *verifyQueue
+	// wedgeOnce notes (once per work item) a live job the slot accounting
+	// stopped charging because it left no trace at all for the wedge
+	// bound — a run the supervisor never saw a step_started for. See
+	// wedge.go; a sync.Map so the zero value is usable.
+	wedgeOnce sync.Map
 	// commandPath is the live [daemon] command_path ("" = the daemon
 	// process's own PATH). Guarded by reloadMu.
 	commandPath string
@@ -1164,6 +1169,7 @@ func (l driverEventLog) Append(wi, kind string, body any) error {
 // operator-paused jobs would otherwise starve the whole daemon).
 func (d *Daemon) occupiedSlots() map[string]bool {
 	live := map[string]bool{}
+	now := time.Now()
 	for _, ji := range d.rt.List() {
 		if ji.State == runtime.StatePaused {
 			continue
@@ -1177,6 +1183,13 @@ func (d *Daemon) occupiedSlots() map[string]bool {
 			// workflow contract v2 §5.2 (owner ruling Q9): a step waiting on
 			// the owner's reply to its `pf ask` releases its running slot;
 			// the driver takes it back before its next dispatch
+			continue
+		}
+		if last, ok := jobTraceAt(ji, d.cfg.DataDir, ji.CapsuleDir); ok && wedged(now, last, wedgeIdle) {
+			// a run that never announced its step is judged by no
+			// supervision rule: it must not pin a slot while it hangs
+			// (wedge.go)
+			d.wedgeNote(ji.WorkItem, wedgeIdle)
 			continue
 		}
 		live[ji.WorkItem] = true

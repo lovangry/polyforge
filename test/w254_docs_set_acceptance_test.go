@@ -457,13 +457,14 @@ func TestW254QuickstartsMovedIntact(t *testing.T) {
 // - the v0.2.1 section appended with the verify bar deduplicating, merging supplements and carrying the diff base (same-repo byte-identical commands run once with dedup_of, a pass only when the first run's log proves the later check's own marker; vitest-shaped supplements of one argv prefix merge into one analysis:merged(<k>) call over the sorted union of their files; every host command carries PF_VERIFY_BASE and a conf command's {base} words carry the resolved base, unexpanded and failing loudly when none resolves)
 // - the v0.2.1 section appended with the replay keeping one worktree per repo (a host replay resets one tree to each unit's test commit — reset --hard then clean -fd, never -x — so base_setup's ignored install survives; base_setup runs again only when the commit's lockfile blobs differ or cannot be read; the tree drops once after the run's last unit, and a container-isolated replay keeps its per-unit worktree)
 // - the v0.2.1 section appended with a resume taking a spawn slot (both resume doors queue or refuse at the cap: the live-holder door answers DAEMON-409 naming busy/max, attaches and dispatches nothing and puts the operator pause flag back so no restart resumes past the cap, a blocked work item's resume queues as resumed+deferred, a blocked work item's resume queues as resumed+deferred; a paused record holds no slot itself, so it resumes as soon as the cap has room — resume was the only path that skipped the cap, putting twenty runs on a machine configured for six)
+// - the v0.2.1 section appended with a wedged run holding no spawn slot (a live job with no event, transcript or capsule-journal write for twenty minutes is charged to no concurrency slot: supervision judges only dispatches that announced a step_started, so a run wedged between the claim and that announcement pinned a slot until a restart and took the whole budget)
 // upgrade-sections:end
 // The file is only routed to, from the install ops page and the README
 // landing page.
 func TestW254UpgradeByteIdentical(t *testing.T) {
 	raw := []byte(w254Read(t, "docs/upgrade.md"))
 	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != "91b6743d6fe3290f51551a3b12e6b4c563ca41ca030d528fc64865df480a249f" {
+	if got := hex.EncodeToString(sum[:]); got != "d41ddb5d2c18dc247a7fa698648610c009ba4aca49362c10809c2b5293c30875" {
 		t.Fatalf("docs/upgrade.md must stay byte-identical (only routed to, never rewritten): sha256 %s != the pinned pre-move sha256", got)
 	}
 	// the list beside the pin: one whole `// - ` line per appended section
