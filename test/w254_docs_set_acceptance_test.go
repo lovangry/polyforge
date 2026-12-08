@@ -456,14 +456,14 @@ func TestW254QuickstartsMovedIntact(t *testing.T) {
 // - the v0.2.1 section appended with dispatch allocations spreading along the candidate chain (a step with no anchor in the live list takes the first candidate no other in-flight dispatch of the same daemon holds, occupancy the full candidate string, a fully held chain answering the head; an anchored step never consults occupancy and the choice is persisted as the anchor at step_start, so crash recovery derives it from execution.json alone)
 // - the v0.2.1 section appended with the verify bar deduplicating, merging supplements and carrying the diff base (same-repo byte-identical commands run once with dedup_of, a pass only when the first run's log proves the later check's own marker; vitest-shaped supplements of one argv prefix merge into one analysis:merged(<k>) call over the sorted union of their files; every host command carries PF_VERIFY_BASE and a conf command's {base} words carry the resolved base, unexpanded and failing loudly when none resolves)
 // - the v0.2.1 section appended with the replay keeping one worktree per repo (a host replay resets one tree to each unit's test commit — reset --hard then clean -fd, never -x — so base_setup's ignored install survives; base_setup runs again only when the commit's lockfile blobs differ or cannot be read; the tree drops once after the run's last unit, and a container-isolated replay keeps its per-unit worktree)
-// - the v0.2.1 section appended with a resume taking a spawn slot (the live-holder resume door refuses with DAEMON-409 naming the cap when every slot is held, attaching and dispatching nothing; a paused record holds no slot itself, so it resumes as soon as the cap has room — resume used to skip the cap, putting fourteen runs on a machine configured for six)
+// - the v0.2.1 section appended with a resume taking a spawn slot (both resume doors queue or refuse at the cap: the live-holder door answers DAEMON-409 naming busy/max and attaches and dispatches nothing, a blocked work item's resume queues as resumed+deferred; a paused record holds no slot itself, so it resumes as soon as the cap has room — resume was the only path that skipped the cap, putting twenty runs on a machine configured for six)
 // upgrade-sections:end
 // The file is only routed to, from the install ops page and the README
 // landing page.
 func TestW254UpgradeByteIdentical(t *testing.T) {
 	raw := []byte(w254Read(t, "docs/upgrade.md"))
 	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != "f799051bfc9efd67ce7c008e0039ae484b087e1a2eee514e39a0d4dfd5f84000" {
+	if got := hex.EncodeToString(sum[:]); got != "2a284d30ad64feb54d551de2db00394e9d479d54f02efbd1afd02cf445193d3b" {
 		t.Fatalf("docs/upgrade.md must stay byte-identical (only routed to, never rewritten): sha256 %s != the pinned pre-move sha256", got)
 	}
 	// the list beside the pin: one whole `// - ` line per appended section

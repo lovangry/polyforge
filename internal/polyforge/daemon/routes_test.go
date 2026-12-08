@@ -579,6 +579,56 @@ func TestResumeBlockedHubUnavailableQueuesClaim(t *testing.T) {
 	td.waitLive(t, wi)
 }
 
+// TestResumeBlockedWaitsForASpawnSlot: polyforge#52 — the blocked resume
+// branch starts a run, so it waits for a spawn slot exactly as a claim
+// does. With the cap full the resume answers resumed+deferred and queues
+// instead of starting a run beside the ones already running; the
+// dispatcher takes it once a slot frees.
+func TestResumeBlockedWaitsForASpawnSlot(t *testing.T) {
+	td := newTestDaemon(t, func(c *Config) {
+		c.MaxConcurrent = 1
+		c.DrainInterval = time.Hour
+	})
+	td.submitClaim(t, "wi_holds")
+	waitState(t, td, "wi_holds", "running")
+
+	const wi = "wi_waits"
+	td.hub.mu.Lock()
+	td.hub.status[wi] = api.StatusQueued
+	td.hub.mu.Unlock()
+	mkBare(t, td.cfg.GitRemoteBase, wi)
+	spawns := td.spawner.callCount()
+
+	raw, err := td.client.ResumeBlocked(wi)
+	if err != nil {
+		t.Fatalf("resume-blocked with no free slot must answer success-deferred: %v", err)
+	}
+	var rr struct {
+		Resumed  bool `json:"resumed"`
+		Deferred bool `json:"deferred"`
+	}
+	if err := json.Unmarshal(raw, &rr); err != nil {
+		t.Fatal(err)
+	}
+	if !rr.Resumed || !rr.Deferred {
+		t.Fatalf("answer = %+v, want resumed+deferred", rr)
+	}
+	if _, live := td.rt.Info(wi); live {
+		t.Fatalf("no run may start beside a full cap")
+	}
+	if td.spawner.callCount() != spawns {
+		t.Fatalf("nothing may be spawned with every slot taken")
+	}
+	if !td.q.IsPending(wi) {
+		t.Fatalf("the deferred resume must be queued for the next free slot")
+	}
+
+	if _, err := td.client.Pause("wi_holds"); err != nil {
+		t.Fatalf("pause the holder: %v", err)
+	}
+	waitState(t, td, wi, "running")
+}
+
 // TestClaimAnswerLostIsRequeuedAndAdopted (repo review 2026-10-16 B-1):
 // the hub commits the claim but its answer is lost in transit. The
 // dispatcher requeues the submit (DAEMON-503 class) instead of dropping

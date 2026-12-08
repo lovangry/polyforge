@@ -327,7 +327,15 @@ func (d *Daemon) submitRoute() http.HandlerFunc {
 		if probe != nil {
 			placement = d.placementFor(probe)
 		}
-		if body.Resume {
+		if body.Resume && d.q.FreeSlots() <= 0 {
+			// polyforge#52: a resume starts a run, so it waits for a spawn
+			// slot exactly as a claim does — this branch used to Start
+			// directly, bypassing the cap (a batch of resumes put twenty
+			// runs on a machine configured for six). With no slot free the
+			// resume is queued instead, and the dispatcher takes it when
+			// one frees.
+			fmt.Fprintf(os.Stderr, "daemon: resume %s deferred, no free spawn slot (%d/%d): queued for the claim\n", canonical, d.q.Busy(), d.q.MaxConcurrent())
+		} else if body.Resume {
 			// The daemon's run context, NOT the HTTP request's: the claim's
 			// ctx is the driver's parent (bridge.Start derives from it) — a
 			// request-scoped ctx would cancel the driver mid-dispatch the
