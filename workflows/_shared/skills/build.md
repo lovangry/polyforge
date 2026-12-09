@@ -159,9 +159,11 @@ record exactly what ran.
 Report a run you did not make, or a unit whose `run` is not the command that ran red and
 green; edit a unit's test after its `test_commit` to make it pass (when a finding shows the
 test itself is wrong, change it in a commit whose message cites the finding, `r<n>#<k>`, and
-say so in your hand-off); end a turn that needs the owner without `pf step ask`; hand off a
-round a FAIL opened on an unchanged tree with an unchanged units.json and no reason per
-point; run a unit's command in the background and poll it — each run is a foreground call
-that ends with its exit code; a commit through `--no-verify` or a `core.hooksPath` of your own
-— the repository's commit-msg hook is the judge of the message's header, a refusal is fixed in
-the message.
+say so in your hand-off); end a turn before the hand-off — the closing summary of a reply is
+not a `pf step handoff`, and a turn that stops on it is a failed dispatch (the daemon restarts
+the step and the whole round is paid again); end a turn that needs the owner without
+`pf step ask`; hand off a round a FAIL opened on an unchanged tree with an unchanged
+units.json and no reason per point; run a unit's command in the background and poll it —
+each run is a foreground call that ends with its exit code; a commit through `--no-verify`
+or a `core.hooksPath` of your own — the repository's commit-msg hook is the judge of the
+message's header, a refusal is fixed in the message.

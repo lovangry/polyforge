@@ -461,13 +461,14 @@ func TestW254QuickstartsMovedIntact(t *testing.T) {
 // - the v0.2.1 section appended with a stalled row reading the work clock (the status row drops agentPID == 0, true for every live dispatch under the v2 bridge handle, and reads the time since the dispatch's newest work-class signal — the same clock as the supervisor's rule 0 — so a step that keeps writing keeps reading running; presentation only, and a pending question or closing state keeps its own name)
 // - the v0.2.1 section appended with an operator resume with no free slot taking the queue (a paused work item's resume with the cap full answers resumed+deferred/queued instead of DAEMON-409: the cleared clean_pause stands, the paused record holds no slot, and the dispatcher continues it in place through the live-holder door's own recovery continuation when one frees; the refusal copy and its clean_pause_restored extra retire with the refusal)
 // - the v0.2.1 section appended with a build-time supplement marker check (fast_checks.py --check-units judges the change-analysis.json supplements whose exact argv a unit run already executed against that run's own output and names the closest line; an entry no run covered is left to verification, so a marker the reporter never prints fails at build instead of after a rewind)
+// - the v0.2.1 section appended with the build skill refusing a turn that ends before its hand-off (the Never list names the closing summary as a failed dispatch the daemon restarts and the whole round as paid again, a green build included)
 // upgrade-sections:end
 // The file is only routed to, from the install ops page and the README
 // landing page.
 func TestW254UpgradeByteIdentical(t *testing.T) {
 	raw := []byte(w254Read(t, "docs/upgrade.md"))
 	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != "e1b366b21e362469886f23cf02c386a11f0f0f3a7c02f3b0e080e3f92f36db2b" {
+	if got := hex.EncodeToString(sum[:]); got != "100310b19798bd6f284ff03b150b99a71b79ba5284d59d03539a0b3831c5ce85" {
 		t.Fatalf("docs/upgrade.md must stay byte-identical (only routed to, never rewritten): sha256 %s != the pinned pre-move sha256", got)
 	}
 	// the list beside the pin: one whole `// - ` line per appended section
