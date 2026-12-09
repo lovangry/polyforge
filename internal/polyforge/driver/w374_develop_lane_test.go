@@ -320,6 +320,10 @@ func TestShippedDevelopMergeOptimisticLanding(t *testing.T) {
 		"reverts the baseline to the landing's predecessor",
 		"You never revert the baseline, and you never write the fix ticket yourself",
 		"`pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop",
+		// the re-land ticket names the work item it re-lands: a bare
+		// "re-land <repo>'s optimistic landing" leaves the other work
+		// items reverted by the same run unaccounted for
+		"re-land <ticket> (repos/<repo>): its optimistic landing was reverted by the post-merge light verification",
 		// the crash window: the pending entry the re-run resumes
 		"the re-run resumes it",
 	} {

@@ -30,7 +30,7 @@ at the merge commit, the scope engine's light plan (`--light --base` the landing
 predecessor), every check's log under `artifacts/merge/logs/<repo>/`. A green one records
 `post_merge: passed`. A red one reverts the baseline to the landing's predecessor —
 exactly as if the optimistic landing never happened — and writes the fix ticket
-`artifacts/merge/fix-ticket.md` (the failing checks with their log tails, the reverted merge
+`artifacts/merge/fix-ticket.md` (the work item it reverts, the failing checks with their log tails, the reverted merge
 commit, what the baseline was restored to and how to reproduce); the landing record names
 it `post_merge: reverted`, the gate stays green. A revert that lost its race (the baseline
 moved again) leaves the baseline standing and records `revert-failed`. A crash between the
@@ -99,9 +99,17 @@ moved, or a default branch that gained commits, is the same FAIL as a PR that mo
      command already reverted the baseline (or left it standing, `revert-failed`) and wrote
      the fix ticket: for each such repo, file it, exactly this line (the daemon holds the
      write until this round hands off `done`):
-     `pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop --goal "re-land <repo>'s optimistic landing: its post-merge light verification failed" --content @artifacts/merge/fix-ticket.md --priority high --label integration-fix`
-     — the fix ticket re-lands the change on a fresh round (sync merges the default branch,
-     which the revert restored, verification verifies it fully, publish re-opens the PR).
+     `pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop --goal "re-land <ticket> (repos/<repo>): its optimistic landing was reverted by the post-merge light verification" --content @artifacts/merge/fix-ticket.md --priority high --label integration-fix`
+     — `<ticket>` is the `Ticket:` line of that fix ticket (`<project>#<number>`), and it
+     must be in the goal: the revert is recorded per repo, one fix ticket covers exactly
+     one work item, and a bare "re-land <repo>'s optimistic landing" leaves the other work
+     items reverted by the same run unaccounted for — the re-land then reads as complete
+     while it covered only one of them. The re-land ticket's plan names `<ticket>` and
+     answers for it alone: "re-landed (its new merge commit)" or "superseded by <later
+     work item> (the commit carrying the same change)"; a fix ticket that covers several
+     reverted work items is not filed, one is filed per repo. The fix ticket re-lands the
+     change on a fresh round (sync merges the default branch, which the revert restored,
+     verification verifies it fully, publish re-opens the PR).
      Then, as the lane's
      last step, write the wrap summary (the step header's Memory section), then hand off
      `done`.

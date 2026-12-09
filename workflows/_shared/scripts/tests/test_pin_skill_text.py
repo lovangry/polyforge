@@ -58,6 +58,9 @@ class PostMergeSkillTextTest(unittest.TestCase):
         self.assertIn("reverts the baseline to the landing's predecessor", skill)
         self.assertIn("You never revert the baseline, and you never write the fix ticket yourself", skill)
         self.assertIn("`pf step hub file --key <this work item's id>/fix/post-merge/<repo> --lane develop", skill)
+        # the re-land ticket names the work item it re-lands (a bare
+        # "re-land <repo>'s optimistic landing" made two queues indistinguishable)
+        self.assertIn("re-land <ticket> (repos/<repo>): its optimistic landing was reverted", skill)
         # the red post-merge keeps the gate green
         self.assertIn("the gate stays green", skill)
         # the crash window: the pending entry the re-run resumes

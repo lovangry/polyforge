@@ -168,6 +168,21 @@ class PostMergeRecordTest(_Fixture):
         # the newest landing of ITS OWN repo, never another one's
         self.assertNotIn("other", postmerge.read(self.tmp))
 
+    def test_the_pending_entry_names_the_work_item_it_belongs_to(self) -> None:
+        # a capsule directory names its work item; the fix ticket copies
+        # it, so the re-land ticket filed from that ticket can say which
+        # work item it re-lands
+        self.assertEqual(postmerge.ticket_of("/x/capsules/cpm-for-legal-844"), "cpm-for-legal#844")
+        self.assertEqual(postmerge.ticket_of("/x/capsules/team-points-7"), "team-points#7")
+        # a quarantined capsule's suffixed directory still names the ticket
+        self.assertEqual(postmerge.ticket_of("/x/capsules/cpm-for-legal-400.quarantined.dmx8g18641dk"),
+                         "cpm-for-legal#400")
+        # a name that carries no number answers itself
+        self.assertEqual(postmerge.ticket_of("/tmp/cap_wi_hpZ396"), "cap_wi_hpZ396")
+        capsule = os.path.join(self.tmp, "cpm-for-legal-844")
+        postmerge.mark_pending(capsule, "app", "mc1", "main", "h1", "update-ref", "/src")
+        self.assertEqual(postmerge.read(capsule)["app"]["ticket"], "cpm-for-legal#844")
+
 
 class GreenPathTest(_Fixture):
     """A green check set: the landing stands, recorded passed."""
@@ -234,6 +249,9 @@ class RedRevertTest(_Fixture):
         r = details.repos[0]
         self.assertEqual(self.post(details, stub={"STUB_CMD": self.RED}), "")
         ticket = self.fix_ticket()
+        # the work item it reverts, first of all — the re-land ticket
+        # reads it from here and must name it in its goal
+        self.assertIn("Ticket: ", ticket)
         # the failing checks' names
         self.assertIn("stub-fast", ticket)
         # the log tail of a failing check

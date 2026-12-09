@@ -143,8 +143,9 @@ orchestrates; it judges no content.
   landing's predecessor, logs under `artifacts/merge/logs/<repo>/`). A green one records
   `post_merge: passed`; a red one reverts the baseline to the landing's predecessor — as if
   the landing never happened — and writes the fix ticket `artifacts/merge/fix-ticket.md`, which
-  the step files with `pf step hub file` (`post_merge: reverted`; the gate stays green, the
-  fix ticket re-lands the change on a fresh round); a revert that lost its race
+  names the work item it reverts and is filed with `pf step hub file` under a goal naming that
+  work item (`post_merge: reverted`; the gate stays green, the fix ticket re-lands the change
+  on a fresh round); a revert that lost its race
   (`revert-failed`) or a baseline that moved again (`superseded`) files or not accordingly. A
   crash between the landing and its verification is held by the pending entry the landing
   wrote (`artifacts/merge/post-merge.json`): the re-run resumes it. The full semantics and the

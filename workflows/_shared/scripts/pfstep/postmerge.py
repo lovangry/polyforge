@@ -19,8 +19,9 @@ expected old value for a landing on a local (non-bare) origin, a
 ``--force-with-lease`` push to the default branch for a forged or
 bare-origin one. A revert that loses its own race — the baseline moved
 again under it — reverts nothing and only alarms; either way a fix ticket
-lands in ``artifacts/merge/fix-ticket.md`` with the failing checks, their
-log tails, how to reproduce them and the reverted commit — and the merge
+lands in ``artifacts/merge/fix-ticket.md`` with the work item it reverts,
+the failing checks, their log tails, how to reproduce them and the reverted
+commit — and the merge
 gate still exits 0: a red post-merge verification is a fix ticket, not a
 merge refusal.
 
@@ -81,6 +82,23 @@ def logs_dir(capsule: str, name: str) -> str:
     return os.path.join(capsule, "artifacts", "merge", "logs", name)
 
 
+def ticket_of(capsule: str) -> str:
+    """The work item a capsule belongs to (``<project>#<number>`` from the
+    capsule directory's name, e.g. ``cpm-for-legal-844``), the fact a fix
+    ticket has to name: the re-land ticket filed from it otherwise reads as
+    a bare "re-land <repo>'s optimistic landing" and the work item it
+    re-lands is nowhere in the record, so a re-land that only covers part of
+    a run's reverts looks complete. A capsule name that carries no number
+    (a test harness's tmp dir) answers its own basename."""
+    base = os.path.basename(os.path.normpath(capsule or ""))
+    # a quarantined capsule's directory appends a suffix after a dot
+    base = base.split(".")[0]
+    project, sep, number = base.rpartition("-")
+    if not sep or not number.isdigit():
+        return base
+    return "%s#%s" % (project, number)
+
+
 def read(capsule: str) -> Dict[str, Dict[str, Any]]:
     """The record's entries by repo name ({} when there is no record, or
     it is unreadable — a broken record never faults the run)."""
@@ -121,6 +139,7 @@ def mark_pending(capsule: str, name: str, merge_commit: str, base: str, head: st
     entries = read(capsule)
     entries[name] = {
         "repo": name,
+        "ticket": ticket_of(capsule),
         "merge_commit": merge_commit,
         "base": base,
         "head": head,
@@ -374,6 +393,9 @@ def _fix_ticket(capsule: str, e: Dict[str, Any], checks: List[Dict[str, Any]],
     name = str(e.get("repo") or "")
     mc, pre = str(e.get("merge_commit") or ""), str(e.get("pre_head") or "")
     base = str(e.get("base") or "")
+    # the pending entry carries it; an entry written before that field
+    # existed falls back to the capsule's own name
+    t = str(e.get("ticket") or ticket_of(capsule))
     if e.get("state") == STATE_REVERTED:
         outcome = ("was reverted: the baseline %s is restored to %s, the landing's"
                    " predecessor — as if the optimistic landing never happened." % (base, pre))
@@ -381,7 +403,9 @@ def _fix_ticket(capsule: str, e: Dict[str, Any], checks: List[Dict[str, Any]],
         outcome = ("could not be reverted (%s) — the baseline stands at the landing:"
                    " verify by hand and revert by hand." % revert_why.strip())
     out: List[str] = [
-        "# Post-merge fix ticket (auto)",
+        "# Post-merge fix ticket (auto) — %s" % t,
+        "",
+        "Ticket: %s" % t,
         "",
         "The merge step's post-merge light verification failed for repos/%s: the" % name,
         "optimistic landing %s on %s %s" % (mc, base, outcome),
@@ -411,6 +435,17 @@ def _fix_ticket(capsule: str, e: Dict[str, Any], checks: List[Dict[str, Any]],
         "",
         "A fix ticket lands this change on a fresh capsule (sync, verify,",
         "publish, merge); the verification step will judge it fully.",
+        "",
+        "A revert is recorded per repo while the work item is reverted whole:",
+        "the re-land ticket filed from this one must name %s in its goal, and" % t,
+        "its plan must account for that ticket alone —",
+        "",
+        "- re-landed: the new merge commit, or",
+        "- superseded by a later work item: which one, and the commit carrying",
+        "  the same change.",
+        "",
+        "Other work items reverted by the same run keep their own fix tickets;",
+        "this one covers %s alone." % t,
         "",
     ]
     os.makedirs(os.path.dirname(fix_ticket_path(capsule)), exist_ok=True)

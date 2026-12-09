@@ -753,7 +753,7 @@ the landing record's `post_merge`:
 | Outcome | Meaning |
 |---|---|
 | `passed` | the light plan was green at the merge commit |
-| `reverted` | a red one: the baseline was restored to the landing's predecessor — exactly as if the landing never happened — and the fix ticket `artifacts/merge/fix-ticket.md` was written (the failing checks with their log tails, the reverted merge commit, what the baseline was restored to, how to reproduce); the step files it with its `file` hub verb and hands off `done` — a red post-merge is no FAIL of the merge gate and never a rewind |
+| `reverted` | a red one: the baseline was restored to the landing's predecessor — exactly as if the landing never happened — and the fix ticket `artifacts/merge/fix-ticket.md` was written (the work item it reverts, the failing checks with their log tails, the reverted merge commit, what the baseline was restored to, how to reproduce); the step files it with its `file` hub verb and hands off `done` — a red post-merge is no FAIL of the merge gate and never a rewind |
 | `revert-failed` | the revert lost its race (the baseline moved again): the baseline stands where it is, the fix ticket is filed the same way |
 | `superseded` | the baseline moved again before the verification ran: nothing reverts, nothing is filed |
 | `interrupted` | the run's deadline cut the verification (exit 2, not judged): its pending entry — `artifacts/merge/post-merge.json`, written the moment the landing landed — stays, and the re-run resumes it |
